@@ -15,7 +15,8 @@ import uuid
 HERE = Path(__file__).resolve().parent
 PENGUIN_ADAPTER = HERE.parents[1] / "agents" / "penguin_agent"
 DEFAULT_IMAGE = "penguin-hle-optimizer:0.2.20"
-TRAINING_INPUTS = ("initial-state", "baseline", "training-request.json", "train-ids.json", "benchmark-training.md")
+TRAINING_INPUTS = ("initial-state", "baseline", "training-request.json", "train-ids.json", "benchmark-training.md",
+                   "questions", "hle.py")
 
 # The non-interactive runner has no terminal. Penguin can still ask a human
 # about command-policy hits, including calls forwarded from a nested subagent.
@@ -228,6 +229,8 @@ def run_penguin(*, workspace: Path, toolkit: Path, socket_directory: Path, model
             "PB_ABORT_WAIT": "15", "HLE_OPTIMIZER_SKILL": toolkit.name,
             "HLE_MODEL_RELAY_PORT": str(LOCAL_PORT),
         }
+        if settings.get("variant") == "hle-continuous-v2":
+            env["PB_MAX_TURNS"] = "-1"
         for name, value in env.items():
             args.extend(["--env", f"{name}={value}"])
         args.extend([image_id, "-c", BOOT])

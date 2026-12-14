@@ -13,6 +13,8 @@ from .bridge import Bridge, SocketBridge, feedback, public_route, write_json
 
 TOOLKIT_REVISION = "ff14cff615e3cb1ff9e6c833161cf7872f78607c"
 METHODS = ("skillopt", "skilladam", "rrsi", "rsiagent")
+# V2 operates on private evaluator hooks, outside the candidate rollout API.
+EXPERIMENT_METHODS = (*METHODS, "rsiagent-v2")
 
 
 def stage_toolkit(checkout, method, revision, destination):

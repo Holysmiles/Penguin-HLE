@@ -322,6 +322,11 @@ def run_stage(cfg, args):
             if args.repeat != 1:
                 raise ValueError("RSIAgent Experiment 3 uses a single held-out pass")
             verify_export(args.trained, parent)
+        if parent["method"] == "rsiagent-v2":
+            from .optimizer.rsiagent_v2 import verify_export
+            if args.repeat != 1 or args.stage != "test" or tasks != select(manifest, "test", None, None):
+                raise ValueError("Continuous RSIAgent requires the full held-out split once")
+            verify_export(args.trained, parent)
         state_role = "frozen"
     output = args.output
     with locked_run(output):
@@ -383,6 +388,9 @@ def run_training(cfg, args):
     for row in rows:
         evidence.update(json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False).encode())
         evidence.update(b"\n")
+    if args.method == "rsiagent-v2":
+        from .optimizer.rsiagent_v2 import train_continuous
+        return train_continuous(cfg, args, manifest, baseline, rows, evidence.hexdigest())
     settings = dict(cfg.optimizer)
     configured_checkout = settings.pop("toolkit_checkout", None)
     checkout = args.toolkit_checkout
@@ -487,7 +495,7 @@ def comparison(initial, frozen):
         raise ValueError("Compare an initial test run with a frozen test run")
     if any(a[k] != b[k] for k in ("fixed", "initial_sha256", "ids", "repeat")):
         raise ValueError("Test cases, repeat count, initial state or evaluation conditions differ")
-    if b["method"] == "rsiagent":
+    if b["method"] in ("rsiagent", "rsiagent-v2"):
         from .optimizer.rsiagent import verify_rows, SKILL
         if b["repeat"] != 1 or a["state_sha256"] != state_digest(None):
             raise ValueError("Compare a single RSIAgent pass against an empty-State baseline")
