@@ -71,3 +71,13 @@ The three-stage runner allows two independent timeout retries per phase. Verifie
 Choices and identical answers are scored locally. For other nonempty short answers, the Judge receives the question, reference and submitted answer in a separate request. The Optimizer sees public training traces and scores. Reference answers, rationales and private Judge explanations stay on the evaluator side.
 
 `run.json` identifies the task split, model and State. Per-case answers and traces are under `cases/`, and private grading receipts under each case's `verifier/`. Training produces `state/` and `frozen.json`. Each evaluation writes its counts and accuracy to `summary.json`. Use a fresh output directory when changing the experimental condition.
+
+## Evo-Bench HLE local RSIAgent variants
+
+The 32/128 experiment is separate from the default HLE-Diamond data.
+Use `rsiagent` for the batched V1 reproduction. Use `rsiagent-v2` for
+continuous training with the pinned native Penguin plugin. These variants
+have different training budgets. Never combine their results under one method.
+See the [design](../docs/rsiagent/design.zh-CN.md) and
+[runbook](../docs/rsiagent/runbook.zh-CN.md). The new launcher defaults to
+preflight only. Real training requires an explicit `--run`.
