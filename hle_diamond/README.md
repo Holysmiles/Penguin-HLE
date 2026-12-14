@@ -75,6 +75,14 @@ Choices and identical answers are scored locally. For other nonempty short answe
 ## Evo-Bench HLE local RSIAgent variants
 
 The 32/128 experiment is separate from the default HLE-Diamond data.
+Use [RSIAgent V3](../docs/rsiagent/v3.zh-CN.md) for comparisons with SkillOpt and
+SkillAdam. It uses one continuous Penguin session with optional feedback, then
+evaluates a frozen Skill in the standard HLE runner. Run
+`bash jobs/evobench-hle/scripts/run_exp3_rsiagent_v3.sh gemini-hydrogen --check`
+to verify the shared references without model calls.
+
+### Historical variants
+
 Use `rsiagent` for the batched V1 reproduction. Use `rsiagent-v2` for
 continuous training with the pinned native Penguin plugin. These variants
 have different training budgets. Never combine their results under one method.

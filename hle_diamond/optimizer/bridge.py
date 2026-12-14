@@ -254,7 +254,7 @@ class Bridge:
 
 
 class SocketBridge:
-    def __init__(self, address, bridge):
+    def __init__(self, address, bridge, *, concurrent=False):
         class Handler(socketserver.StreamRequestHandler):
             wbufsize = 65536
 
@@ -274,7 +274,8 @@ class SocketBridge:
                             response.write(chunk.encode())
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-        self.server = socketserver.UnixStreamServer(str(address), Handler)
+        server = socketserver.ThreadingUnixStreamServer if concurrent else socketserver.UnixStreamServer
+        self.server = server(str(address), Handler)
         address.chmod(0o666)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 

@@ -30,6 +30,13 @@ else
 fi
 
 for method in "${METHODS[@]}"; do
+  if [[ "$method" == rsiagent-v3 ]]; then
+    if [[ "${#METHODS[@]}" -ne 1 || "$REPEAT" != 1 ]]; then
+      echo "Run rsiagent-v3 separately with TEST_REPEAT=1 to preserve the matched baselines." >&2
+      exit 2
+    fi
+    exec bash "$(dirname "$0")/run_exp3_rsiagent_v3.sh" "$MODEL" --run "$WORKERS"
+  fi
   if [[ "$method" == rsiagent ]]; then
     if [[ "${#METHODS[@]}" -ne 1 || "$REPEAT" != 1 ]]; then
       echo "Run rsiagent separately with TEST_REPEAT=1 to preserve the matched baselines." >&2

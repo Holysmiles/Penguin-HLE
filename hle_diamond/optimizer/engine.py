@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 PENGUIN_ADAPTER = HERE.parents[1] / "agents" / "penguin_agent"
 DEFAULT_IMAGE = "penguin-hle-optimizer:0.2.20"
 TRAINING_INPUTS = ("initial-state", "baseline", "training-request.json", "train-ids.json", "benchmark-training.md",
-                   "questions", "hle.py")
+                   "questions", "hle.py", "train_tasks")
 
 # The non-interactive runner has no terminal. Penguin can still ask a human
 # about command-policy hits, including calls forwarded from a nested subagent.
@@ -37,18 +37,25 @@ BOOT = """\
 set -eu
 umask 077
 python3 -B /opt/hle/model_forward.py &
+if [ -f /bridge/feedback.py ]; then
+  python3 -B /bridge/feedback.py &
+fi
 python3 - <<'PY'
 import os
 import socket
 import time
-for attempt in range(100):
-    try:
-        with socket.create_connection(("127.0.0.1", int(os.environ["HLE_MODEL_RELAY_PORT"])), timeout=0.2):
-            break
-    except OSError:
-        time.sleep(0.05)
-else:
-    raise SystemExit("Model relay did not start")
+ports = [int(os.environ["HLE_MODEL_RELAY_PORT"])]
+if os.path.isfile("/bridge/feedback.py"):
+    ports.append(9014)
+for port in ports:
+    for attempt in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        raise SystemExit(f"Local service on port {port} did not start")
 PY
 mkdir -p "$HOME" "$PB_PREFIX/bin" "$PB_PREFIX/node/bin" "$PENGUIN_HOME/projects/$PB_PROJECT"
 ln -s "$(command -v node)" "$PB_PREFIX/node/bin/node"
@@ -180,10 +187,12 @@ def run_penguin(*, workspace: Path, toolkit: Path, socket_directory: Path, model
         relay = services.enter_context(ModelRelay(relay_dir, Profile(public_model, key), timeout))
         config = write_project_config(private / "model", relay.profile.public, relay.profile.key)
         instruction = private / "instruction.md"
+        candidate_note = "Keep existing artifacts and use a fresh candidate directory for each proposal. "
+        if settings.get("variant") == "hle-native-v3":
+            candidate_note = ""
         instruction.write_text(
             prompt + "\n\nTraining is unattended. A tool request that requires human approval is denied. "
-            "Keep existing artifacts and use a fresh candidate directory for each proposal. "
-            "If an essential operation requires human approval, record the limitation and stop.",
+            + candidate_note + "If an essential operation requires human approval, record the limitation and stop.",
             encoding="utf-8",
         )
         headless_cli = private / "penguin"
@@ -229,7 +238,7 @@ def run_penguin(*, workspace: Path, toolkit: Path, socket_directory: Path, model
             "PB_ABORT_WAIT": "15", "HLE_OPTIMIZER_SKILL": toolkit.name,
             "HLE_MODEL_RELAY_PORT": str(LOCAL_PORT),
         }
-        if settings.get("variant") == "hle-continuous-v2":
+        if settings.get("variant") in ("hle-continuous-v2", "hle-native-v3"):
             env["PB_MAX_TURNS"] = "-1"
         for name, value in env.items():
             args.extend(["--env", f"{name}={value}"])

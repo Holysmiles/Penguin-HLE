@@ -459,7 +459,15 @@ def summarize_train_dir(train_dir: Path, baseline_dir: Path | None = None) -> di
     rsi_run = None
     final_dir = None
     continuous = frozen.get("method") == "rsiagent-v2"
-    if continuous:
+    native = frozen.get("method") == "rsiagent-v3"
+    if native:
+        root = attempt_dir / "optimizer/penguin-optimizer"
+        rsi_run = read_json(root / "result.json")
+        score = rsi_run["submitted_train"]
+        if (rsi_run["variant"] != "hle-native-v3" or rsi_run["state_sha256"] != frozen_sha
+                or score["expected"] != len(train_ids) or score["graded"] != len(train_ids)):
+            raise ValueError("RSIAgent V3 submission mismatch")
+    elif continuous:
         root = attempt_dir / "optimizer/penguin-optimizer"
         rsi_run = read_json(root / "result.json")
         final_dir = root / "measurements/locked-train/target"
@@ -509,7 +517,9 @@ def summarize_train_dir(train_dir: Path, baseline_dir: Path | None = None) -> di
         raise ValueError("Provide the matching --baseline-dir for RSIAgent accounting")
     trial_buckets: dict[Path, list[dict]] = {}
     rollout_elapsed_sec = 0.0
-    for result_path in sorted(attempt_dir.rglob("result.json")):
+    # V3 grades the learner's final answers directly. Its workspace is never a source of rollouts.
+    result_paths = [] if native else sorted(attempt_dir.rglob("result.json"))
+    for result_path in result_paths:
         if rsi_run and not result_path.is_relative_to(root / "measurements"):
             continue  # Never count optimizer-authored workspace copies.
         relative = result_path.relative_to(attempt_dir)
@@ -583,7 +593,7 @@ def summarize_train_dir(train_dir: Path, baseline_dir: Path | None = None) -> di
 
     if continuous and (final_dir not in trial_buckets or rollout_cases != len(train_ids)):
         raise ValueError("Continuous RSIAgent locked measurement count mismatch")
-    if rsi_run and not continuous and (final_dir not in trial_buckets or
+    if rsi_run and not continuous and not native and (final_dir not in trial_buckets or
                     rollout_cases != 2 * len(train_ids) + len(rsi_run["baseline_repairs"])):
         raise ValueError("Incomplete RSIAgent measurements or unexpected training budget")
 
@@ -851,7 +861,16 @@ def main() -> None:
             r0 = bs["per_repeat"][0]
             b_extra = f" [err={r0['exec_errors']}, strict={bs['strict_mean_pct']:.2f}%]" if r0["exec_errors"] > 0 else ""
             print(f"  Baseline Train Acc:          {r0['correct']}/{r0['graded']} (done {r0['completed']}/{r0['expected']}) = {bs['mean_pct']:.2f}%{b_extra}")
-        if tr["method"] == "rsiagent-v2":
+        if tr["method"] == "rsiagent-v3":
+            audit = tr["rsiagent"]
+            submitted = audit["submitted_train"]
+            delta = tr["tokens"]["total"] - bs["tokens"]["total"]
+            print(f"  Incremental train tokens:    {delta:,} (known usage, excludes reused baseline and judge)")
+            print(f"  Final training submissions:  {submitted['correct']}/{submitted['expected']} "
+                  f"({submitted['empty']} empty), no frozen train retest")
+            print(f"  Optional feedback requests:  {audit['feedback_requests']}, "
+                  f"session {audit['session_wall_sec']:.1f}s, final grading {audit['final_grading_sec']:.1f}s")
+        elif tr["method"] == "rsiagent-v2":
             audit = tr["rsiagent"]
             if bs:
                 delta = tr["tokens"]["total"] - bs["tokens"]["total"]
