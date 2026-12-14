@@ -43,6 +43,7 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert body["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "MEDIUM"
         turns = body["contents"]
         wire = json.dumps(turns, ensure_ascii=False)
         calls = [p["functionCall"] for t in turns for p in t["parts"] if "functionCall" in p]
@@ -55,8 +56,13 @@ class Endpoint(BaseHTTPRequestHandler):
         def call(name, **args):
             return {"functionCall": {"name": name, "args": args, "id": f"tool_{len(calls)}"},
                     "thoughtSignature": "c2lnbmF0dXJl"}
-        if optimizer:
-            if "read_file" not in names:
+        if "medium-child-probe" in wire and not optimizer:
+            part = {"text": "Probe complete."}
+        elif optimizer:
+            if "run_subagent" not in names:
+                part = call("run_subagent", description="Test requested high effort", thinking_level="high",
+                            prompt="medium-child-probe. Reply with Probe complete.")
+            elif "read_file" not in names:
                 part = call("read_file", file_path="/toolkit/SKILL.md")
             elif "exec_command" not in names:
                 part = call("exec_command", cmd=driver(), description="Run local protocol fixture",
@@ -152,6 +158,10 @@ def run(root, port):
     pipeline("--run")
     assert json.loads((root / "ops/stage.json").read_text())["stage"] == "complete"
     check = json.loads((root / "ops/audit.json").read_text())
+    assert check["gemini_medium"]["train"]["count"] >= 1
+    assert check["gemini_medium"]["test"]["count"] >= 1
+    assert check["gemini_medium"]["train"]["requested"].get("HIGH", 0) >= 1
+    print("HIGH child request overridden, received upstream as MEDIUM.", check["gemini_medium"])
     assert check["training_review"]["feedback"]["distinct_ids"] == 1
     assert check["held_out_review"]["skill_verified"] == 1
     watched = [root / name for name in ("rsiagent-v3/frozen.json", "test-rsiagent-v3/cases/1/holdout-marker/result.json",
@@ -186,7 +196,7 @@ def run(root, port):
     report = audit(root / "rsiagent-v3", root / "test-initial", root / "test-rsiagent-v3", root / "compare-rsiagent-v3.json")
     assert report["wrong_to_right"] == 1 and report["right_to_wrong"] == 0 and report["feedback_requests"] == 2
     assert report["observations"]["main_tool_outputs_with_plugin_heading"] >= 1
-    assert report["observations"]["main_subagent_calls"] == 0
+    assert report["observations"]["main_subagent_calls"] == 1
     print("Paired audit passed.")
     from hle_diamond.optimizer.rsiagent_v3 import verify_export
     frozen = json.loads((root / "rsiagent-v3/frozen.json").read_text())

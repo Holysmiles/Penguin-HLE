@@ -50,8 +50,16 @@ def audit(train, initial, test, paired):
     require(report["initial"] == read(initial / "summary.json")
             and report["frozen"] == read(test / "summary.json"), "Summary differs from case data")
     meta = read(train / ATTEMPT / "result.json")
+    evidence = {}
+    if policy := header["settings"].get("gemini_policy"):
+        from .gemini_medium import audit_levels
+        require(held.get("gemini_policy") == policy, "Gemini policy mismatch")
+        engine = train / ATTEMPT / "engine"
+        evidence["gemini_medium"] = {
+            "train": audit_levels(engine / "gemini-medium.jsonl", len(read(engine / "penguin-logs/model-requests.json"))),
+            "test": audit_levels(test / "gemini-medium.jsonl")}
     cases = report["pairs"]
-    return {"method": METHOD, "variant": VARIANT, "state_sha256": frozen["state_sha256"],
+    return {**evidence, "method": METHOD, "variant": VARIANT, "state_sha256": frozen["state_sha256"],
             "train_ids": len(header["ids"]), "test_ids": len(cases), "repeat": 1,
             "initial_correct": report["initial"]["correct"], "frozen_correct": report["frozen"]["correct"],
             "wrong_to_right": sum(r["initial"] == 0 and r["frozen"] == 1 for r in cases),

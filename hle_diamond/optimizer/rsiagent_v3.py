@@ -13,6 +13,8 @@ from ..data.grade import grade_with_retries
 from ..data.verify import task_verifier_timeout
 from ..experiment import locked_run, read, require_match, select, snapshot, summarize
 from ..runtime import digest_file, image_id, public_file, task_directory, write_json
+from ..config import Profile
+from . import gemini_medium
 from .bridge import SocketBridge
 from .engine import run_penguin
 from .rsiagent import ARCHIVE_SHA, DEFAULT_ARCHIVE, VERSION, SKILL, require
@@ -30,7 +32,8 @@ def settings_for(cfg):
     require(digest_file(DEFAULT_ARCHIVE) == ARCHIVE_SHA, "Unexpected RSIAgent release")
     files = (Path(__file__), CLIENT, BRIEF, HERE / "engine.py", HERE / "bridge.py",
              HERE / "rsiagent_assets.py", HERE / "rsiagent.py", HERE.parent / "experiment.py")
-    return {"variant": VARIANT, "iterations": 1, "timeout": cfg.optimizer["timeout"], "max_turns": -1,
+    return {"gemini_policy": gemini_medium.policy(cfg.model),
+            "variant": VARIANT, "iterations": 1, "timeout": cfg.optimizer["timeout"], "max_turns": -1,
             "docker_image": image_id(cfg.optimizer.get("docker_image", cfg.runtime["docker_image"])),
             "toolkit_revision": VERSION, "archive_sha256": ARCHIVE_SHA,
             "adapter_sha256": {p.name: digest_file(p) for p in files}}
@@ -120,10 +123,19 @@ def learn(out, root, settings, model, questions, private, judge):
     print(f"[TRAIN] One RSIAgent session, {len(questions)} tasks, {settings['timeout']}s", flush=True)
     with tempfile.TemporaryDirectory(prefix="hle-rsia-") as tmp:
         shutil.copyfile(CLIENT, Path(tmp) / "feedback.py")
-        with SocketBridge(Path(tmp) / "judge.sock", feedback, concurrent=True):
+        profile = Profile({k: v for k, v in model.items() if k != "api_key"}, model["api_key"])
+        prompt = BRIEF.read_text().format(count=len(questions))
+        evidence = root / "engine/gemini-medium.jsonl"
+        if settings["gemini_policy"]:
+            prompt += "\n" + gemini_medium.BUDGET
+        with SocketBridge(Path(tmp) / "judge.sock", feedback, concurrent=True), \
+                gemini_medium.transport(profile, settings["timeout"], evidence) as route:
             run_penguin(workspace=work, toolkit=toolkit, socket_directory=Path(tmp),
-                        model=model, settings=settings, prompt=BRIEF.read_text().format(count=len(questions)),
+                        model={**route.public, "api_key": route.key}, settings=settings, prompt=prompt,
                         output=root / "engine")
+    if settings["gemini_policy"]:
+        requests = read(root / "engine/penguin-logs/model-requests.json")
+        print("[TRAIN] Gemini levels", gemini_medium.audit_levels(evidence, len(requests)), flush=True)
     digest, answers = export_submission(work, out, list(questions))
     write_json(root / "answers.json", answers)
     write_json(root / "selection.json", {

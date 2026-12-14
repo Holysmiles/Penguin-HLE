@@ -334,7 +334,7 @@ def run_stage(cfg, args):
             verify_export(args.trained, parent)
         state_role = "frozen"
     output = args.output
-    with locked_run(output):
+    with locked_run(output), contextlib.ExitStack() as services:
         state = output / "state"
         digest = state_digest(src)
         meta = {"stage": args.stage, "fixed": fixed, "split": split, "state_sha256": digest,
@@ -344,6 +344,17 @@ def run_stage(cfg, args):
                 "ids": [t["id"] for t in tasks], "repeat": args.repeat}
         if parent:
             meta["optimizer_model"] = parent.get("optimizer_model", parent["fixed"]["model"])
+            if parent["method"] == "rsiagent-v3":
+                from dataclasses import replace
+                from .optimizer import gemini_medium
+                policy = gemini_medium.policy(cfg.model)
+                if policy:
+                    if read(args.trained / "run.json")["settings"].get("gemini_policy") != policy:
+                        raise ValueError("Different Gemini effort policy from training")
+                    meta["gemini_policy"] = policy
+                    route = services.enter_context(gemini_medium.transport(
+                        cfg.model, cfg.runtime["timeout"], output / "gemini-medium.jsonl"))
+                    cfg = replace(cfg, model=route)
         require_match(output / "run.json", meta)
         snapshot(src, state)
         workers = min(args.workers, len(tasks))

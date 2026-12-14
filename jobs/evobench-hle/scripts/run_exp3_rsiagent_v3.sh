@@ -22,6 +22,9 @@ py="$base/.venv/bin/python"
 cfg="$base/hle_diamond/config.local.json"
 shared="$base/jobs/evobench-hle/runs/exp3/$model"
 run="jobs/evobench-hle/runs/exp3-rsiagent-v3/$model"
+if [[ "$model" == gemini-hydrogen ]]; then
+    run="jobs/evobench-hle/runs/exp3-rsiagent-v3-medium/$model"
+fi
 if [[ "$mode" == --status || "$mode" == --watch ]]; then
     "$py" -m hle_diamond.optimizer.v3_operations "$run" "${mode#--}"
     exit 0
@@ -47,6 +50,9 @@ require(cfg.optimizer_model().public == cfg.model.public and
         (fixed["judge"]["model"], fixed["judge"]["thinking"]) == ("deepseek-flash", "max")
         and fixed["timeout"] == 2400, "Incompatible Experiment 3 model, timeout or judge")
 settings = settings_for(cfg)
+if name == "gemini-hydrogen":
+    require(settings["gemini_policy"]["all_sessions"] == "MEDIUM", "Missing Gemini effort lock")
+    print("Gemini all sessions MEDIUM | separate deepseek-flash judge max")
 require(settings["timeout"] == 28800, "Formal training budget is eight hours")
 inputs(cfg, manifest)
 split_ids = {}

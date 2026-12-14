@@ -187,7 +187,17 @@ def status(run):
     free = shutil.disk_usage(run if run.exists() else Path.cwd()).free
     if free < MIN_FREE:
         hints.append("Low disk space. Draft snapshots suspended.")
-    return {"at": int(now), "stage": phase, "last_stage": event.get("last_stage"),
+    levels = {}
+    if header.get("settings", {}).get("gemini_policy"):
+        from .gemini_medium import audit_levels
+        for stage, folder in (("train", root / "engine"), ("test", run / ("test-" + METHOD))):
+            ledger = folder / "gemini-medium.jsonl"
+            if ledger.exists():
+                try:
+                    levels[stage] = audit_levels(ledger)
+                except (ValueError, OSError, KeyError):
+                    hints.append(f"Could not verify Gemini {stage} effort ledger.")
+    return {"gemini_levels": levels, "at": int(now), "stage": phase, "last_stage": event.get("last_stage"),
             "skill_bytes": review_data.get("skill", {}).get("entry_bytes", draft.get("skill_bytes")),
             "training_warnings": review_data.get("warnings", []),
             "exit_code": event.get("exit_code"), "elapsed_s": int(elapsed), "budget_s": budget,
@@ -213,6 +223,9 @@ def show(data):
           f" | feedback {f['requests']} on {f['distinct_ids']} IDs ({f['errors']} errors)")
     print(f"  Final grades {g['graded']}/{data['train_ids']} | empty {empty}"
           f" | test graded {t['graded']}/{t['expected']} correct {t['correct']} errors {t['errors']}", flush=True)
+    for phase, counts in data["gemini_levels"].items():
+        print(f"  Gemini {phase}: outbound {counts['outbound']} x {counts['count']} "
+              f"(normalized {counts['overrides']})", flush=True)
     warn(data["warnings"] + data["training_warnings"])
 
 
