@@ -458,7 +458,15 @@ def summarize_train_dir(train_dir: Path, baseline_dir: Path | None = None) -> di
     frozen_sha = frozen.get("state_sha256")
     rsi_run = None
     final_dir = None
-    if frozen.get("method") == "rsiagent":
+    continuous = frozen.get("method") == "rsiagent-v2"
+    if continuous:
+        root = attempt_dir / "optimizer/penguin-optimizer"
+        rsi_run = read_json(root / "result.json")
+        final_dir = root / "measurements/locked-train/target"
+        if (rsi_run["variant"] != "hle-continuous-v2" or rsi_run["state_sha256"] != frozen_sha
+                or rsi_run["train_covered"] != len(train_ids) or rsi_run["final_receipt"] != "locked-train"):
+            raise ValueError("Continuous RSIAgent provenance mismatch")
+    elif frozen.get("method") == "rsiagent":
         root = attempt_dir / "optimizer/penguin-optimizer"
         rsi_run = read_json(root / "result.json")
         final_ref = rsi_run["final_receipt"]
@@ -573,7 +581,9 @@ def summarize_train_dir(train_dir: Path, baseline_dir: Path | None = None) -> di
             "strict_accuracy": (correct / expected) if expected else None,
         })
 
-    if rsi_run and (final_dir not in trial_buckets or
+    if continuous and (final_dir not in trial_buckets or rollout_cases != len(train_ids)):
+        raise ValueError("Continuous RSIAgent locked measurement count mismatch")
+    if rsi_run and not continuous and (final_dir not in trial_buckets or
                     rollout_cases != 2 * len(train_ids) + len(rsi_run["baseline_repairs"])):
         raise ValueError("Incomplete RSIAgent measurements or unexpected training budget")
 
@@ -841,7 +851,16 @@ def main() -> None:
             r0 = bs["per_repeat"][0]
             b_extra = f" [err={r0['exec_errors']}, strict={bs['strict_mean_pct']:.2f}%]" if r0["exec_errors"] > 0 else ""
             print(f"  Baseline Train Acc:          {r0['correct']}/{r0['graded']} (done {r0['completed']}/{r0['expected']}) = {bs['mean_pct']:.2f}%{b_extra}")
-        if tr["rsiagent"]:
+        if tr["method"] == "rsiagent-v2":
+            audit = tr["rsiagent"]
+            if bs:
+                delta = tr["tokens"]["total"] - bs["tokens"]["total"]
+                print(f"  Incremental train tokens:    {delta:,} (known usage, excludes reused baseline and judge)")
+            print(f"  Plugin reads: {audit['plugin_reads']}, subagent calls: {audit['subagent_calls']}, "
+                  f"turn limit: {audit['max_turns']}")
+            print(f"  Continuous session: {audit['train_covered']} IDs, {audit['verified_answers']} verified answers, "
+                  f"{audit['session_wall_sec']:.1f}s, locked evaluation {audit['locked_wall_sec']:.1f}s")
+        elif tr["rsiagent"]:
             audit = tr["rsiagent"]
             print(f"  RSIAgent: deep={audit['deep_used']}, baseline repairs={len(audit['baseline_repairs'])}, "
                   f"locked train receipt={audit['final_receipt']}, training wall={tr['training_elapsed_sec']:.1f}s")
