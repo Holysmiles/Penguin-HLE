@@ -2,7 +2,7 @@
 
 import argparse
 import hashlib
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead, RemoteDisconnected
 import json
 import math
 import os
@@ -10,13 +10,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 DEFAULT_VERIFIER_TIMEOUT_SEC = 20 * 60
-VERIFIER_TIMEOUT_MULTIPLIERS = (1, 2, 3)
+VERIFIER_TIMEOUT_MULTIPLIERS = (1, 2, 4)
 VERIFIER_ATTEMPT_TIMEOUT_ENV = "HLE_VERIFIER_ATTEMPT_TIMEOUT_SEC"
 
 
@@ -43,6 +44,7 @@ def judge_request(config, content):
     key = config.get("api_key") or os.environ.get(config.get("api_key_env", ""))
     if not key:
         raise ValueError("A judge credential is required")
+    use_stream = False
     if protocol in {"openai-completions", "openai-chat-completions"}:
         route = "/chat/completions"
         auth = {"Authorization": "Bearer " + key}
@@ -51,6 +53,10 @@ def judge_request(config, content):
                 "response_format": {"type": "json_object"}}
         if thinking:
             body["reasoning_effort"] = thinking
+        if config.get("stream", True):
+            use_stream = True
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
     elif protocol == "openai-responses":
         route = "/responses"
         auth = {"Authorization": "Bearer " + key}
@@ -70,10 +76,60 @@ def judge_request(config, content):
                 "generationConfig": options}
     else:
         raise ValueError(f"Unsupported judge protocol: {protocol}")
+    def _read_sse_openai(resp):
+        parts = []
+        finish_reason = None
+        resp_model = None
+        usage = {}
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            chunk = json.loads(payload)
+            if chunk.get("model"):
+                resp_model = chunk["model"]
+            if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
+                usage = chunk["usage"]
+            choices = chunk.get("choices") or []
+            if choices:
+                c0 = choices[0]
+                delta = c0.get("delta") or {}
+                if isinstance(delta.get("content"), str):
+                    parts.append(delta["content"])
+                if c0.get("finish_reason") is not None:
+                    finish_reason = c0["finish_reason"]
+        return finish_reason, "".join(parts), resp_model, usage
+
     request = urllib.request.Request(base + route, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json", **auth}, method="POST")
-    with urllib.request.urlopen(request, timeout=config.get("timeout_sec", DEFAULT_VERIFIER_TIMEOUT_SEC)) as response:
-        data = json.load(response)
+    timeout_sec = config.get("timeout_sec", DEFAULT_VERIFIER_TIMEOUT_SEC)
+    last_err = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_sec) as response:
+                headers = getattr(response, "headers", None)
+                ctype = ((headers.get("Content-Type") if headers else None) or "").lower()
+                if use_stream and "text/event-stream" in ctype:
+                    return _read_sse_openai(response)
+                data = json.load(response)
+                break
+        except urllib.error.HTTPError as err:
+            last_err = err
+            if err.code in (429, 502, 503, 504) and attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise
+        except (RemoteDisconnected, IncompleteRead, ConnectionResetError) as err:
+            last_err = err
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise
+    else:
+        raise last_err
 
     if protocol == "openai-responses":
         status = data["status"]

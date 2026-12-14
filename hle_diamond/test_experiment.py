@@ -272,7 +272,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual((result["error_type"], result["verifier_timeout_count"]), ("VerifierTimeoutError", 3))
         self.assertEqual(receipt, {"status": "graded", "reward": 0, "method": "verifier_timeout",
                                    "error_type": "VerifierTimeoutError", "verifier_timeout_count": 3,
-                                   "verifier_timeout_sec": 4.5})
+                                   "verifier_timeout_sec": 6.0})
         summary = experiment.summarize([result, {"status": "graded", "score": 1}])
         self.assertEqual((summary["graded"], summary["verifier_timeout_zeros"], summary["accuracy"]), (2, 1, 0.5))
         self.assertEqual(summary["excluded_verifier_timeouts"], 0)
@@ -285,15 +285,16 @@ class ExperimentTests(unittest.TestCase):
         }
         self.assertEqual(self.stage("test", "test"), 0)
         self.assertEqual(self.stage("test", "test"), 0)
-        self.assertEqual(solve.call_count, 3)
+        self.assertEqual(solve.call_count, 1)
         case = self.root / "test/cases/1/held"
         result = experiment.read(case / "result.json")
         self.assertEqual((result["status"], result["score"], result["answer"]), ("graded", 0, ""))
-        self.assertEqual((result["error_type"], result["agent_timeout_count"]), ("AgentTimeoutError", 3))
-        self.assertEqual(len(list((case / "attempts").glob("failed-*/result.json"))), 2)
+        self.assertEqual((result["error_type"], result["agent_timeout_count"]), ("AgentTimeoutError", 1))
+        self.assertEqual(len(list((case / "attempts").glob("failed-*/result.json"))), 0)
         self.assertEqual(experiment.read(case / "verifier/grading.json")["method"], "missing_answer")
         self.assertEqual(experiment.read(self.root / "test/summary.json")["accuracy"], 0)
 
+    @patch.object(experiment, "MAX_AGENT_TIMEOUT_RETRIES", 2)
     def test_agent_and_verifier_each_retry_twice(self):
         solve = self.fake_solver()
         answers = iter(("execution_error", "execution_error", "completed"))
@@ -312,7 +313,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(self.stage("baseline", "baseline"), 0)
             self.assertEqual(self.stage("baseline", "baseline"), 0)
             self.assertEqual([call.args[1] for call in grader.call_args_list], ["A"] * 3)
-            self.assertEqual([call.args[3] for call in grader.call_args_list], [1200, 2400, 3600])
+            self.assertEqual([call.args[3] for call in grader.call_args_list], [1200, 2400, 4800])
         self.assertEqual(solve.call_count, 3)
         result = experiment.read(self.root / "baseline/cases/1/learn/result.json")
         self.assertEqual((result["answer"], result["score"]), ("A", 1))
@@ -357,16 +358,22 @@ class ExperimentTests(unittest.TestCase):
         cfg = experiment.read(self.config)
         cfg["profiles"]["messages"] = {**cfg["profiles"]["solver"], "protocol": "anthropic-messages",
                                       "api_key_env": "HLE_TARGET_MESSAGES", "base_url": "https://messages.invalid"}
-        cfg.update(model="logical", model_routes={"logical": {"optimizer": "solver", "targets": {"pi": "messages"}}})
+        cfg["profiles"]["optimizer"] = {**cfg["profiles"]["solver"], "model": "optimizer-model"}
+        route = {"optimizer": "optimizer", "default": "solver", "targets": {"pi": "messages"},
+                 "allow_mixed_models": True}
+        cfg.update(model="logical", model_routes={"logical": route})
         write_json(self.config, cfg)
         self.enterContext(patch.dict(os.environ, HLE_TARGET_MESSAGES="target-private", HLE_TEST_SOLVER=""))
-        self.assertEqual(model_route_names(cfg, "logical", "codex"), ("solver", "solver"))
-        self.assertEqual(model_route_names(cfg, "logical", "pi"), ("messages", "solver"))
+        self.assertEqual(model_route_names(cfg, "logical", "codex"), ("solver", "optimizer"))
+        self.assertEqual(model_route_names(cfg, "logical", "pi"), ("messages", "optimizer"))
         self.assertEqual(self.stage("baseline", "base"), 0)
         self.assertEqual(self.stage("test", "before"), 0)
         self.assertNotIn("optimizer_model", experiment.read(self.root / "base/run.json"))
 
         def train(**kwargs):
+            self.assertTrue(kwargs["allow_mixed_models"])
+            self.assertEqual(kwargs["model"]["model"], "optimizer-model")
+            self.assertEqual(kwargs["target_model"]["model"], "solver-model")
             self.assertEqual(kwargs["model"]["api_key"], "optimizer-private")
             self.assertEqual(kwargs["model"]["protocol"], "openai-responses")
             self.assertEqual(kwargs["target_model"]["protocol"], "anthropic-messages")
@@ -382,7 +389,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(frozen["fixed"]["model"]["base_url"], "https://messages.invalid")
             self.assertEqual(frozen["optimizer_model"]["base_url"], "https://solver.invalid")
             self.assertNotIn("private", (training / "run.json").read_text())
-            cfg["profiles"]["solver"]["base_url"] = "https://different-optimizer.invalid"
+            cfg["profiles"]["optimizer"]["base_url"] = "https://different-optimizer.invalid"
             write_json(self.config, cfg)
             with self.assertRaises(SystemExit):
                 self.stage("train", "training", *args)
@@ -391,10 +398,12 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(condition["optimizer_model"], frozen["optimizer_model"])
         self.assertEqual(condition["model"], frozen["fixed"]["model"])
 
-        for field, changed in (("model", "different-model"), ("thinking", "high")):
-            with self.subTest(field=field), patch.dict(cfg["profiles"]["messages"], {field: changed}):
-                with self.assertRaisesRegex(ValueError, "same model ID and thinking level"):
-                    model_route_names(cfg, "logical", "pi")
+        with patch.dict(route, {"allow_mixed_models": False}):
+            with self.assertRaisesRegex(ValueError, "same model ID and thinking level"):
+                model_route_names(cfg, "logical", "pi")
+        with patch.dict(route, {"allow_mixed_models": "true"}):
+            with self.assertRaisesRegex(ValueError, "must be a boolean"):
+                model_route_names(cfg, "logical", "pi")
 
     def test_target_staging_and_multimodal_receipt(self):
         cfg = Experiment.load(self.config, None, None)

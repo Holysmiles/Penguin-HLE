@@ -54,7 +54,7 @@ class PreparationTests(unittest.TestCase):
             for task in result["tasks"]:
                 config = tomllib.loads((dest / task["task_path"] / "task.toml").read_text())
                 self.assertEqual(config["agent"]["timeout_sec"], 2400)
-                self.assertEqual(config["verifier"]["timeout_sec"], 7260)
+                self.assertEqual(config["verifier"]["timeout_sec"], 8460)
                 self.assertEqual(config["verifier"]["env"]["HLE_VERIFIER_ATTEMPT_TIMEOUT_SEC"], "1200")
                 self.assertEqual(task_verifier_timeout(dest / task["task_path"]), 1200)
                 self.assertEqual(config["environment"]["memory_mb"], 4096)
@@ -91,7 +91,7 @@ class GradingTests(unittest.TestCase):
                   patch.dict(os.environ, {"HLE_VERIFIER_ATTEMPT_TIMEOUT_SEC": "1200"}, clear=True),
                   patch("hle_diamond.data.grade.grade_with_timeout", return_value=expired) as attempt):
                 main()
-            self.assertEqual([call.args[3] for call in attempt.call_args_list], [1200, 2400, 3600])
+            self.assertEqual([call.args[3] for call in attempt.call_args_list], [1200, 2400, 4800])
             self.assertEqual([call.args[1] for call in attempt.call_args_list], ["0.5"] * 3)
             self.assertEqual((output / "reward.txt").read_text(), "0\n")
             receipt = json.loads((output / "grading.json").read_text())

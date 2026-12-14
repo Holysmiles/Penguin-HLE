@@ -22,8 +22,9 @@ def main(argv=None):
         sub.add_argument("--output", type=Path, required=True)
         if name == "train":
             sub.add_argument("--baseline", type=Path, required=True)
-            sub.add_argument("--method", choices=("skillopt", "skilladam", "rrsi"), required=True)
+            sub.add_argument("--method", choices=("skillopt", "skilladam", "rrsi", "rsiagent"), required=True)
             sub.add_argument("--iterations", type=int)
+            sub.add_argument("--workers", type=int, default=1, help="Concurrent Target containers for optimizer rollouts")
             sub.add_argument("--toolkit-checkout", type=Path)
         else:
             sub.add_argument("--ids", nargs="+", help="Exact HLE IDs within this stage's split")

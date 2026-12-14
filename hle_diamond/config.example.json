@@ -82,7 +82,10 @@
     "parameters": {
       "skillopt": {},
       "skilladam": {},
-      "rrsi": {}
+      "rrsi": {},
+      "rsiagent": {
+        "archive": "../../rsi-toolkits/kebbboy-rsiagent-0.2.0.tgz"
+      }
     }
   }
 }

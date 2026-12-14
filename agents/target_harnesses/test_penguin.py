@@ -145,6 +145,7 @@ class PenguinTest(unittest.TestCase):
         for protocol, model_id, thinking in (
             ("openai-responses", "deepseek-flash", "max"),
             ("openai-responses", "gpt-6.2-sol", "max"),
+            ("openai-responses", "gpt-6-luna", "max"),
             ("google-generative-ai", "gemini-4-hydrogen", "low"),
             ("google-generative-ai", "gemini-4-hydrogen", "high"),
             ("anthropic-messages", "deepseek-flash", "max"),

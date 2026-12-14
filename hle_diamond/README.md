@@ -34,7 +34,7 @@ Set `HLE_API_FILE` to your private Penguin API file. Its first nonempty line hol
 
 For the three routes marked “Local gateway”, start the [LiteLLM gateway](gateway/README.md) and load its generated `client.env` in the experiment shell. All Target and Optimizer containers use Docker with networking disabled. A host relay accepts inference requests for the configured model via a mounted socket and keeps upstream credentials on the host.
 
-Use `--target` and `--model` to select the harness and logical model. In the [configuration template](config.example.json), each entry in `model_routes` specifies the Optimizer profile and any Target protocol overrides. Profiles within a route share model ID and thinking effort. The template sets DeepSeek and GPT to `max` and Gemini to its native `xhigh`. The independent default Judge uses `deepseek-flash` with Chat Completions and `reasoning_effort=max`. Select another configured Judge with `--judge`.
+Use `--target` and `--model` to select the harness and logical model. In the [configuration template](config.example.json), each entry in `model_routes` specifies the Optimizer profile and any Target protocol overrides. Profiles within a route share model ID and thinking effort by default. To configure a separate solver and Optimizer, set `allow_mixed_models` to `true` on that route and use `default` or `targets` to select the solver profile. The template sets DeepSeek and GPT to `max` and Gemini to its native `xhigh`. The independent default Judge uses `deepseek-flash` with Chat Completions and `reasoning_effort=max`. Select another configured Judge with `--judge`.
 
 ## Collect, train and test
 

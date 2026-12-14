@@ -12,7 +12,7 @@ from agents.agent_state import state_digest
 from .bridge import Bridge, SocketBridge, feedback, public_route, write_json
 
 TOOLKIT_REVISION = "ff14cff615e3cb1ff9e6c833161cf7872f78607c"
-METHODS = ("skillopt", "skilladam", "rrsi")
+METHODS = ("skillopt", "skilladam", "rrsi", "rsiagent")
 
 
 def stage_toolkit(checkout, method, revision, destination):
@@ -140,7 +140,7 @@ chronological matrix IDs (mNNNNN). Freeze the State of the last selected matrix.
 
 
 def train(*, method, toolkit_checkout, model, target, baseline, initial_state, output, rollout, settings,
-          target_model=None):
+          target_model=None, allow_mixed_models=False):
     """Train with Penguin's model route and collect rollouts on the Target's route."""
     from .engine import run_penguin
 
@@ -148,8 +148,16 @@ def train(*, method, toolkit_checkout, model, target, baseline, initial_state, o
         raise ValueError(f"Unknown Penguin RSI Toolkit {method}")
     optimizer_route = public_route(model)
     target_route = public_route(target_model) if target_model is not None else optimizer_route
-    if target_route.get("model") != model["model"] or target_route.get("thinking") != model.get("thinking"):
+    if not allow_mixed_models and any(
+        target_route.get(field) != optimizer_route.get(field) for field in ("model", "thinking")
+    ):
         raise ValueError("Optimizer and Target must use the same model ID and thinking level")
+    if method == "rsiagent":
+        from .rsiagent import train_rsiagent
+        return train_rsiagent(model=model, target=target, target_route=target_route,
+                              baseline=baseline, initial_state=initial_state, output=Path(output),
+                              rollout=rollout, settings=settings, runner=run_penguin)
+
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     # Failing to create this directory prevents two attempts from occupying the same run.

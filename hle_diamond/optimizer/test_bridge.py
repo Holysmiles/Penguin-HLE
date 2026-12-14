@@ -165,7 +165,8 @@ class TrainingBridgeTest(unittest.TestCase):
     def test_training_preserves_distinct_target_and_optimizer_routes(self):
         optimizer = {"model": "test", "thinking": "medium", "protocol": "google-generative-ai",
                      "base_url": "https://optimizer.invalid"}
-        target = {**optimizer, "protocol": "anthropic-messages", "base_url": "https://target.invalid"}
+        target = {**optimizer, "model": "target-model", "protocol": "anthropic-messages",
+                  "base_url": "https://target.invalid"}
         private_key = "optimizer-credential"
         def rollout(state, ids, output):
             return [{**row, **target} for row in self.run_target(state, ids, output)]
@@ -175,7 +176,7 @@ class TrainingBridgeTest(unittest.TestCase):
                        settings={"iterations": 1})
         for differing_field in ({"model": "other"}, {"thinking": "low"}):
             with self.subTest(differing_field=differing_field), self.assertRaisesRegex(ValueError, "same model ID"):
-                train(**{**options, "target_model": {**target, **differing_field}})
+                train(**{**options, "target_model": {**optimizer, **differing_field}})
 
         def stage(checkout, method, revision, destination):
             destination.mkdir(parents=True)
@@ -197,7 +198,7 @@ class TrainingBridgeTest(unittest.TestCase):
             request({"action": "freeze", "state": snapshot, "report": report}, workspace / "freeze", sock)
         with patch("hle_diamond.optimizer.stage_toolkit", side_effect=stage), \
              patch("hle_diamond.optimizer.engine.run_penguin", side_effect=engine):
-            frozen = train(**options)
+            frozen = train(**options, allow_mixed_models=True)
         run = options["output"] / "penguin-optimizer"
         result = json.loads((run / "result.json").read_text())
         self.assertEqual(result["state_sha256"], state_digest(frozen))

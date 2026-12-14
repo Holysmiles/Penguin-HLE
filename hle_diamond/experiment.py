@@ -6,7 +6,10 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 import tempfile
+import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,9 +22,88 @@ from .data.grade import (PROMPT_HASH, VERIFIER_TIMEOUT_MULTIPLIERS, grade_with_t
 from .data.verify import task_verifier_timeout
 from .runtime import AGENTS, TargetEnvironment, adapter_digest, digest_file, image_id, public_file, task_directory, write_json
 
-MAX_AGENT_TIMEOUT_RETRIES = 2
+MAX_AGENT_TIMEOUT_RETRIES = 0
 FAILED_STATUSES = ("execution_error", "unsupported", "grading_error")
 SCORE_FIELDS = ("status", "score", "error_type", "verifier_timeout_count")
+
+
+
+
+def _fmt_duration(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{s:02d}s"
+    return f"{s}s"
+
+
+class ProgressTracker:
+    """Thread-safe stderr progress bar for baseline, test, and optimizer rollouts."""
+
+    def __init__(self, label: str, total: int, workers: int = 1):
+        self.label = label
+        self.total = max(0, int(total))
+        self.workers = max(1, int(workers))
+        self.done = 0
+        self.fresh = 0
+        self.graded = 0
+        self.correct = 0
+        self.timeouts = 0
+        self.errors = 0
+        self.start = time.monotonic()
+        self.lock = threading.Lock()
+        self._emit(f"[START] {self.label} | total={self.total} | workers={self.workers}")
+
+    def _emit(self, line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
+    def update(self, row: dict, repeat: int, *, cached: bool = False) -> None:
+        with self.lock:
+            self.done += 1
+            if not cached:
+                self.fresh += 1
+            status = row.get("status")
+            score = row.get("score")
+            err_type = row.get("error_type")
+            if status == "graded" and score in (0, 1):
+                self.graded += 1
+                self.correct += int(score)
+                if err_type == "AgentTimeoutError":
+                    self.timeouts += 1
+                    mark = "TO(0)"
+                else:
+                    mark = "OK(1)" if score == 1 else "NO(0)"
+            else:
+                self.errors += 1
+                mark = f"ERR({err_type or status})"
+
+            width = 20
+            ratio = min(1.0, self.done / self.total) if self.total else 1.0
+            filled = int(round(ratio * width))
+            bar = "[" + ("#" * filled) + ("-" * (width - filled)) + "]"
+            pct = 100.0 * ratio
+            acc = f"{self.correct}/{self.graded} ({100.0 * self.correct / self.graded:.1f}%)" if self.graded else "0/0"
+            elapsed = time.monotonic() - self.start
+            remaining = max(0, self.total - self.done)
+            if self.fresh > 0 and remaining > 0:
+                eta = _fmt_duration(elapsed * remaining / self.fresh)
+            elif remaining == 0:
+                eta = "0s"
+            else:
+                eta = "--"
+            case_sec = row.get("elapsed_seconds")
+            case_t = "cached" if cached else (_fmt_duration(case_sec) if isinstance(case_sec, (int, float)) else "?")
+            case_id = str(row.get("id", "?"))
+            if len(case_id) > 18:
+                case_id = case_id[:15] + "..."
+            self._emit(
+                f"{self.label} {bar} {self.done}/{self.total} ({pct:5.1f}%) | "
+                f"acc {acc} | r{repeat} {case_id} {mark} {case_t} | "
+                f"elapsed {_fmt_duration(elapsed)} | ETA {eta}"
+            )
 
 
 def read(path):
@@ -184,14 +266,23 @@ def evaluate_case(cfg, env, task, state, expected_state, case, repeat):
     return row
 
 
-def evaluate(cfg, env, tasks, state, directory, repeat=1, *, scores_only=False):
+def evaluate(cfg, env, tasks, state, directory, repeat=1, *, scores_only=False, progress=None):
     directory.mkdir(parents=True, exist_ok=True)
     expected_state = state_digest(state)
     records = []
     for rep in range(1, repeat + 1):
         for task in tasks:
             case = directory / "cases" / str(rep) / task["id"]
+            res_file = case / "result.json"
+            was_done = False
+            if res_file.exists():
+                try:
+                    was_done = read(res_file).get("status") == "graded"
+                except Exception:
+                    was_done = False
             row = evaluate_case(cfg, env, task, state, expected_state, case, rep)
+            if progress is not None:
+                progress.update(row, rep, cached=was_done)
             records.append({k: row[k] for k in SCORE_FIELDS if k in row} if scores_only else row)
     return records
 
@@ -226,6 +317,11 @@ def run_stage(cfg, args):
         src = args.trained / "state"
         if state_digest(src) != parent["state_sha256"]:
             raise ValueError("Frozen State hash mismatch")
+        if parent["method"] == "rsiagent":
+            from .optimizer.rsiagent import verify_export
+            if args.repeat != 1:
+                raise ValueError("RSIAgent Experiment 3 uses a single held-out pass")
+            verify_export(args.trained, parent)
         state_role = "frozen"
     output = args.output
     with locked_run(output):
@@ -241,10 +337,12 @@ def run_stage(cfg, args):
         require_match(output / "run.json", meta)
         snapshot(src, state)
         workers = min(args.workers, len(tasks))
+        stage_tag = f"[{args.stage.upper()} {cfg.target}/{cfg.logical_model}" + (f"/{parent['method']}" if parent else "") + "]"
+        progress = ProgressTracker(stage_tag, len(tasks) * args.repeat, workers=workers)
 
         def evaluate_batch(batch):
             with TargetEnvironment(cfg, fixed["image"], fixed["adapter_sha256"]) as env:
-                return evaluate(cfg, env, batch, state, output, args.repeat, scores_only=True)
+                return evaluate(cfg, env, batch, state, output, args.repeat, scores_only=True, progress=progress)
 
         if workers == 1:
             rows = evaluate_batch(tasks)
@@ -290,13 +388,17 @@ def run_training(cfg, args):
     checkout = args.toolkit_checkout
     if checkout is None and configured_checkout:
         checkout = _path(configured_checkout, cfg.config_dir)
-    if not checkout:
+    if not checkout and args.method != "rsiagent":
         raise ValueError("Set optimizer.toolkit_checkout or --toolkit-checkout")
     settings["docker_image"] = image_id(settings.get("docker_image", cfg.runtime["docker_image"]))
     if args.iterations is not None:
         settings["iterations"] = args.iterations
     if "parameters" in settings:
         settings["parameters"] = settings["parameters"].get(args.method, {})
+    if args.method == "rsiagent":
+        from .optimizer.rsiagent import configure, check_baseline
+        check_baseline(base, baseline, rows)
+        configure(settings, cfg.config_dir, len(rows))
     out = args.output
     params = {"stage": "train", "method": args.method, "fixed": fixed, "initial_sha256": initial,
               "logical_model": cfg.logical_model, "optimizer_model": optimizer_model.public,
@@ -310,9 +412,20 @@ def run_training(cfg, args):
                 raise ValueError("Stored frozen artifact disagrees with this training run")
             if state_digest(out / "state") != saved["state_sha256"]:
                 raise ValueError("Stored frozen State changed")
+            if args.method == "rsiagent":
+                from .optimizer.rsiagent import verify_export
+                verify_export(out, saved)
             return saved
         # Each attempt gets separate evidence if the process is retried after an interruption.
         attempt = Path(tempfile.mkdtemp(prefix="training-", dir=out))
+        train_workers = max(1, int(getattr(args, "workers", 1) or 1))
+        rollout_seq = [0]
+        print(
+            f"[START] [TRAIN {cfg.target}/{cfg.logical_model}/{args.method}] "
+            f"train_tasks={len(tasks)} | workers={train_workers} | optimizer_timeout={settings.get('timeout')}s",
+            file=sys.stderr,
+            flush=True,
+        )
         with TargetEnvironment(cfg, fixed["image"], fixed["adapter_sha256"]) as env:
             def rollout(candidate, ids, requested_output):
                 if not ids or not set(ids) <= by_id.keys() or len(set(ids)) != len(ids):
@@ -321,12 +434,31 @@ def run_training(cfg, args):
                 if not trial.resolve().is_relative_to(attempt.resolve()):
                     raise ValueError("Invalid optimizer rollout directory")
                 trial.mkdir(parents=True)
-                write_json(trial / "request.json", {"ids": ids, "state_sha256": state_digest(candidate)})
-                return evaluate(cfg, env, [by_id[i] for i in ids], Path(candidate), trial)
+                cand_digest = state_digest(candidate)
+                write_json(trial / "request.json", {"ids": ids, "state_sha256": cand_digest})
+                selected = [by_id[i] for i in ids]
+                n_workers = min(train_workers, len(selected))
+                rollout_seq[0] += 1
+                progress = ProgressTracker(
+                    f"[TRAIN-R{rollout_seq[0]} {cfg.target}/{cfg.logical_model}/{args.method} @{cand_digest[:8]}]",
+                    len(selected),
+                    workers=n_workers,
+                )
+                if n_workers <= 1:
+                    return evaluate(cfg, env, selected, Path(candidate), trial, progress=progress)
+                (trial / "cases" / "1").mkdir(parents=True, exist_ok=True)
+                def eval_batch(batch):
+                    with TargetEnvironment(cfg, fixed["image"], fixed["adapter_sha256"]) as w_env:
+                        return evaluate(cfg, w_env, batch, Path(candidate), trial, progress=progress)
+                batches = [selected[idx::n_workers] for idx in range(n_workers)]
+                with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                    merged = [row for batch in pool.map(eval_batch, batches) for row in batch]
+                by_case = {row["id"]: row for row in merged}
+                return [by_case[i] for i in ids]
 
-            chosen = train(method=args.method, toolkit_checkout=Path(checkout).resolve(), target=cfg.target,
+            chosen = train(method=args.method, toolkit_checkout=Path(checkout).resolve() if checkout else None, target=cfg.target,
                            model={**optimizer_model.public, "api_key": optimizer_model.key},
-                           target_model=cfg.model.public,
+                           target_model=cfg.model.public, allow_mixed_models=cfg.allow_mixed_models,
                            baseline=rows, initial_state=state, output=attempt / "optimizer",
                            rollout=rollout, settings=settings)
         digest = snapshot(Path(chosen), out / "state")
@@ -339,6 +471,12 @@ def run_training(cfg, args):
             if result["state_sha256"] != digest:
                 raise ValueError("Optimizer receipt and exported State disagree")
             saved["host_provenance"] = result["host_provenance"]
+        if args.method == "rsiagent":
+            from .optimizer.rsiagent import verify_export
+            if not receipt.is_file():
+                raise ValueError("Missing RSIAgent training receipt")
+            saved.update(memory_sha256=result["memory_sha256"], final_receipt=result["final_receipt"])
+            verify_export(out, saved)
         write_json(out / "frozen.json", saved)
         return saved
 
@@ -349,6 +487,18 @@ def comparison(initial, frozen):
         raise ValueError("Compare an initial test run with a frozen test run")
     if any(a[k] != b[k] for k in ("fixed", "initial_sha256", "ids", "repeat")):
         raise ValueError("Test cases, repeat count, initial state or evaluation conditions differ")
+    if b["method"] == "rsiagent":
+        from .optimizer.rsiagent import verify_rows, SKILL
+        if b["repeat"] != 1 or a["state_sha256"] != state_digest(None):
+            raise ValueError("Compare a single RSIAgent pass against an empty-State baseline")
+        for folder, meta in ((initial, a), (frozen, b)):
+            if state_digest(folder / "state") != meta["state_sha256"]:
+                raise ValueError("Test State changed after evaluation")
+            cases = folder / "cases/1"
+            learned = digest_file(folder / "state" / SKILL) if meta is b else None
+            verify_rows(cases, [read(cases / i / "result.json") for i in meta["ids"]],
+                        meta["ids"], meta["state_sha256"], learned)
+
     def collect(root, meta):
         rows = []
         for rep in range(1, meta["repeat"] + 1):

@@ -80,8 +80,12 @@ def model_route_names(cfg: dict, name: str, target: str) -> tuple[str, str]:
         return name, name
 
     route = routes[name]
-    if not isinstance(route, dict) or "optimizer" not in route or route.keys() - {"optimizer", "default", "targets"}:
-        raise ValueError(f"Set optimizer and optional default/targets for model_routes.{name}")
+    route_fields = {"optimizer", "default", "targets", "allow_mixed_models"}
+    if not isinstance(route, dict) or "optimizer" not in route or route.keys() - route_fields:
+        raise ValueError(f"Set optimizer and optional default/targets/allow_mixed_models for model_routes.{name}")
+    allow_mixed_models = route.get("allow_mixed_models", False)
+    if type(allow_mixed_models) is not bool:
+        raise ValueError(f"model_routes.{name}.allow_mixed_models must be a boolean")
     targets = route.get("targets", {})
     if not isinstance(targets, dict) or targets.keys() - set(TARGETS):
         raise ValueError(f"Invalid target overrides for model_routes.{name}")
@@ -94,7 +98,9 @@ def model_route_names(cfg: dict, name: str, target: str) -> tuple[str, str]:
         profile = profiles[profile_name]
         if not profiles[optimizer].get("model"):
             raise ValueError(f"Set the model ID on the Optimizer profile for {name}")
-        if any(k in profile and profile[k] != profiles[optimizer].get(k) for k in ("model", "thinking")):
+        if not allow_mixed_models and any(
+            k in profile and profile[k] != profiles[optimizer].get(k) for k in ("model", "thinking")
+        ):
             raise ValueError(f"{name}: Target and Optimizer routes must use the same model ID and thinking level")
     return targets.get(target, default), optimizer
 
@@ -118,6 +124,7 @@ class Experiment:
     config_dir: Path
     logical_model: str
     optimizer_profile: dict = field(repr=False)
+    allow_mixed_models: bool = False
 
     def optimizer_model(self) -> Profile:
         """Only the training stage needs the Optimizer's credential."""
@@ -137,5 +144,7 @@ class Experiment:
             raise ValueError("Set a runtime.docker_image and positive timeout")
         optimizer = dict(cfg.get("optimizer", {}))
         judge_profile = _profile(profiles[judge or cfg["judge"]], path.parent) if require_judge else None
+        route = cfg.get("model_routes", {}).get(logical_model, {})
         return cls(selected, _profile(target_profile, path.parent), judge_profile, runtime, optimizer,
-                   _path(cfg["dataset"], path.parent), path.parent, logical_model, optimizer_profile)
+                   _path(cfg["dataset"], path.parent), path.parent, logical_model, optimizer_profile,
+                   allow_mixed_models=route.get("allow_mixed_models", False))
