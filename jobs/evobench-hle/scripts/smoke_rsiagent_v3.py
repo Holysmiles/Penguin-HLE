@@ -133,15 +133,38 @@ def run(root, port):
                         "--config", root / "config.json", "--workers", "3", *args],
                        env={**os.environ, "FIXTURE_KEY": "fixture-only-local-81364"}, check=True)
     stage("baseline", "baseline")
-    stage("test", "initial")
-    stage("train", "rsiagent-v3", "--method", "rsiagent-v3", "--baseline", root / "baseline")
-    stage("train", "rsiagent-v3", "--method", "rsiagent-v3", "--baseline", root / "baseline")
-    stage("test", "frozen", "--trained", root / "rsiagent-v3")
-    subprocess.run([sys.executable, "-B", "-m", "hle_diamond", "compare", "--initial", root / "initial",
-                    "--frozen", root / "frozen", "--output", root / "comparison.json"], check=True)
-    doc = json.loads((root / "comparison.json").read_text())
+    stage("test", "test-initial")
+    # Run the same post-preflight launcher on isolated data, with no upstream credentials.
+    def pipeline(mode):
+        subprocess.run(["bash", "-euo", "pipefail", "-c", """
+            py=$1
+            run=$2
+            shared=$run
+            mode=$3
+            model=fixture
+            workers=3
+            settings=(--config "$run/config.json")
+            prices=()
+            source jobs/evobench-hle/scripts/v3_pipeline.bash
+        """, "smoke", sys.executable, root, mode], check=True,
+                       env={**os.environ, "FIXTURE_KEY": "fixture-only-local-81364"})
+
+    pipeline("--run")
+    assert json.loads((root / "ops/stage.json").read_text())["stage"] == "complete"
+    check = json.loads((root / "ops/audit.json").read_text())
+    assert check["training_review"]["feedback"]["distinct_ids"] == 1
+    assert check["held_out_review"]["skill_verified"] == 1
+    watched = [root / name for name in ("rsiagent-v3/frozen.json", "test-rsiagent-v3/cases/1/holdout-marker/result.json",
+                                        "test-rsiagent-v3/cases/1/holdout-marker/verifier/grading.json")]
+    originals = [(p.stat().st_mtime_ns, p.read_bytes()) for p in watched]
+    paired = (root / "compare-rsiagent-v3.json").read_bytes()
+    pipeline("--resume")
+    assert originals == [(p.stat().st_mtime_ns, p.read_bytes()) for p in watched]
+    assert paired == (root / "compare-rsiagent-v3.json").read_bytes()
+    print("Guarded resume preserved the frozen record, held-out answer, grade and paired comparison.")
+    doc = json.loads((root / "compare-rsiagent-v3.json").read_text())
     assert doc["gain_percentage_points"] == 100 and doc["condition"]["method"] == "rsiagent-v3"
-    meta = json.loads((root / "frozen/cases/1/holdout-marker/result.json").read_text())
+    meta = json.loads((root / "test-rsiagent-v3/cases/1/holdout-marker/result.json").read_text())
     assert meta["metadata"]["skill_reads"]["status"] == "verified"
     from importlib.util import spec_from_file_location, module_from_spec
     spec = spec_from_file_location("metrics", Path(__file__).with_name("summarize_evobench_runs.py"))
@@ -155,12 +178,12 @@ def run(root, port):
     assert tr["rsiagent"]["feedback_requests"] == 2
     subprocess.run([sys.executable, "-B", "jobs/evobench-hle/scripts/summarize_evobench_runs.py",
                     "--baseline-dir",root / "baseline", "--train-dir",root / "rsiagent-v3",
-                    "--test-dir",root / "frozen"], check=True)
+                    "--test-dir",root / "test-rsiagent-v3"], check=True)
 
     sys.path.insert(0, str(Path.cwd()))
     from hle_diamond.experiment import comparison
     from hle_diamond.optimizer.audit_rsiagent_v3 import audit
-    report = audit(root / "rsiagent-v3", root / "initial", root / "frozen", root / "comparison.json")
+    report = audit(root / "rsiagent-v3", root / "test-initial", root / "test-rsiagent-v3", root / "compare-rsiagent-v3.json")
     assert report["wrong_to_right"] == 1 and report["right_to_wrong"] == 0 and report["feedback_requests"] == 2
     assert report["observations"]["main_tool_outputs_with_plugin_heading"] >= 1
     assert report["observations"]["main_subagent_calls"] == 0
@@ -168,11 +191,11 @@ def run(root, port):
     from hle_diamond.optimizer.rsiagent_v3 import verify_export
     frozen = json.loads((root / "rsiagent-v3/frozen.json").read_text())
     verify_export(root / "rsiagent-v3", frozen)
-    receipt = root / "frozen/cases/1/holdout-marker/verifier/grading.json"
+    receipt = root / "test-rsiagent-v3/cases/1/holdout-marker/verifier/grading.json"
     grade = json.loads(receipt.read_text())
     write(receipt, dict(grade, reward=0))
     try:
-        comparison(root / "initial", root / "frozen")
+        comparison(root / "test-initial", root / "test-rsiagent-v3")
     except ValueError as e:
         assert "grade disagree" in str(e)
     else:

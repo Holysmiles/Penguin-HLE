@@ -2,13 +2,13 @@
 # Run ONLY the continuous Experiment 3 RSIAgent condition. Never regenerate old baselines.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 3 ]]; then
-    echo 'Usage: run_exp3_rsiagent_v3.sh gemini-hydrogen|gpt-6.2-sol [--check|--audit|--run] [workers=6]' >&2
+    echo 'Usage: run_exp3_rsiagent_v3.sh gemini-hydrogen|gpt-6.2-sol [--check|--status|--watch|--audit|--run|--resume] [workers=6]' >&2
     exit 2
 fi
 model="$1"
 mode="${2:---check}"
 workers="${3:-6}"
-[[ "$mode" == --check || "$mode" == --audit || "$mode" == --run ]] || exit 2
+case "$mode" in --check|--run|--resume|--status|--watch|--audit) ;; *) exit 2 ;; esac
 [[ "$workers" =~ ^[1-9][0-9]*$ ]] || exit 2
 case "$model" in
   gemini-hydrogen) prices=(--price-in 5.25 --price-cache 0.2625 --price-out 26.25) ;;
@@ -16,13 +16,17 @@ case "$model" in
   *) echo 'Unsupported Experiment 3 model' >&2; exit 2 ;;
 esac
 cd "$(dirname "$(realpath "$0")")/../../.."
-source "$HOME/.config/hle/env.sh"
 export PYTHONDONTWRITEBYTECODE=1
 base="$(realpath ../Penguin-HLE)"
 py="$base/.venv/bin/python"
 cfg="$base/hle_diamond/config.local.json"
 shared="$base/jobs/evobench-hle/runs/exp3/$model"
 run="jobs/evobench-hle/runs/exp3-rsiagent-v3/$model"
+if [[ "$mode" == --status || "$mode" == --watch ]]; then
+    "$py" -m hle_diamond.optimizer.v3_operations "$run" "${mode#--}"
+    exit 0
+fi
+source "$HOME/.config/hle/env.sh"
 settings=(--config "$cfg" --target penguin --model "$model")
 "$py" - "$model" "$shared" "$cfg" <<'PY'
 from pathlib import Path
@@ -88,20 +92,5 @@ for method in ("skillopt", "skilladam"):
           f"paired receipts verified ({pair['initial']['correct']} -> {pair['frozen']['correct']})")
 print("RSIAgent preflight OK:", name, "one continuous session, up to 28800s, 32 final submissions, held-out 128")
 PY
-audit_run() {
-    "$py" -m hle_diamond.optimizer.audit_rsiagent_v3 "$run" "$shared/test-initial"
-}
-if [[ "$mode" == --audit ]]; then
-    audit_run
-    exit 0
-fi
-[[ "$mode" == --run ]] || exit 0
-"$py" -m hle_diamond train "${settings[@]}" --workers "$workers" --iterations 1 \
-    --method rsiagent-v3 --baseline "$shared/baseline" --output "$run/rsiagent-v3"
-"$py" -m hle_diamond test "${settings[@]}" --workers "$workers" --repeat 1 \
-    --trained "$run/rsiagent-v3" --output "$run/test-rsiagent-v3"
-"$py" -m hle_diamond compare --initial "$shared/test-initial" --frozen "$run/test-rsiagent-v3" \
-    --output "$run/compare-rsiagent-v3.json"
-audit_run
-"$py" jobs/evobench-hle/scripts/summarize_evobench_runs.py --baseline-dir "$shared/baseline" \
-    --train-dir "$run/rsiagent-v3" --test-dir "$run/test-rsiagent-v3" "${prices[@]}"
+[[ "$mode" != --check ]] || exit 0
+source jobs/evobench-hle/scripts/v3_pipeline.bash
