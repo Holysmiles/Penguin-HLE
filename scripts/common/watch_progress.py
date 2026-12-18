@@ -2,8 +2,8 @@
 """Live progress dashboard for Evo-Bench HLE runs in HelloSCM/Penguin-HLE.
 
 Usage:
-  python jobs/evobench-hle/scripts/watch_progress.py
-  python jobs/evobench-hle/scripts/watch_progress.py --watch 10
+  python scripts/common/watch_progress.py
+  python scripts/common/watch_progress.py --watch 10
 """
 
 from __future__ import annotations

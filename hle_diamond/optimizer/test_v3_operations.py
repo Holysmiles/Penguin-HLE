@@ -113,7 +113,7 @@ class OperationsTests(unittest.TestCase):
             shared=$run
             workers=1
             settings=(--config "$run/does-not-exist.json")
-            source jobs/evobench-hle/scripts/v3_pipeline.bash
+            source scripts/common/v3_pipeline.bash
         """, "fixture", sys.executable, self.run_dir, mode],
             cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=20)
 

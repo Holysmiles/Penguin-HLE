@@ -3,11 +3,11 @@
 # for one logical model: gemini-hydrogen | gpt-6.2-sol
 #
 # Usage:
-#   bash jobs/evobench-hle/scripts/run_exp3_model.sh <model> [workers] [methods...]
+#   bash scripts/evobench-hle/run_exp3_model.sh <model> [workers] [methods...]
 # Examples:
-#   bash jobs/evobench-hle/scripts/run_exp3_model.sh gemini-hydrogen --check
-#   bash jobs/evobench-hle/scripts/run_exp3_model.sh gpt-6.2-sol 4 skillopt skilladam rrsi
-#   bash jobs/evobench-hle/scripts/run_exp3_model.sh gemini-hydrogen 4
+#   bash scripts/evobench-hle/run_exp3_model.sh gemini-hydrogen --check
+#   bash scripts/evobench-hle/run_exp3_model.sh gpt-6.2-sol 4 skillopt skilladam rrsi
+#   bash scripts/evobench-hle/run_exp3_model.sh gemini-hydrogen 4
 
 set -euo pipefail
 
@@ -65,9 +65,9 @@ source "$HOME/.config/hle/env.sh"
 CONFIG="hle_diamond/config.local.json"
 RUN_DIR="jobs/evobench-hle/runs/exp3-judge-1017/$MODEL"
 COND=(--config "$CONFIG" --target penguin --model "$MODEL")
-SUMMARIZE="$REPO/jobs/evobench-hle/scripts/summarize_evobench_runs.py"
+SUMMARIZE="$REPO/scripts/common/summarize_evobench_runs.py"
 
-PYTHONPATH="$REPO" python jobs/evobench-hle/scripts/check_exp3_config.py "$CONFIG" "$MODEL" "$RUN_DIR"
+PYTHONPATH="$REPO" python scripts/evobench-hle/check_exp3_config.py "$CONFIG" "$MODEL" "$RUN_DIR"
 if [[ "$WORKERS" == --check ]]; then exit 0; fi
 [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid worker count" >&2; exit 2; }
 mkdir -p "$RUN_DIR"

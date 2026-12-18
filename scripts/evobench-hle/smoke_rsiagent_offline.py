@@ -137,7 +137,7 @@ def run(root, port):
     assert sum(t["is_frozen"] for t in tr["rollout_trials"]) == 1
     assert tr["training_elapsed_sec"] >= tr["optimizer_elapsed_sec"]
     assert tr["tokens"]["total"] > 0
-    subprocess.run([sys.executable, "-B", "jobs/evobench-hle/scripts/summarize_evobench_runs.py",
+    subprocess.run([sys.executable, "-B", "scripts/common/summarize_evobench_runs.py",
                     "--baseline-dir",root / "baseline", "--train-dir",root / "rsiagent",
                     "--test-dir",root / "frozen"], check=True)
 

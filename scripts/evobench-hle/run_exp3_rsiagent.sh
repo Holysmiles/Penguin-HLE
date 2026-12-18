@@ -21,7 +21,7 @@ export PYTHONDONTWRITEBYTECODE=1
 py=.venv/bin/python
 run="jobs/evobench-hle/runs/exp3-judge-1017/$model"
 settings=(--config hle_diamond/config.local.json --target penguin --model "$model")
-PYTHONPATH="$PWD" "$py" jobs/evobench-hle/scripts/check_exp3_config.py hle_diamond/config.local.json "$model" "$run"
+PYTHONPATH="$PWD" "$py" scripts/evobench-hle/check_exp3_config.py hle_diamond/config.local.json "$model" "$run"
 if [[ "$mode" == --check-config ]]; then exit 0; fi
 if [[ ! -f "$run/baseline/run.json" || ! -f "$run/test-initial/run.json" ]]; then
     echo "Missing 1017 baselines. First run run_exp3_model.sh $model with the new judge." >&2
@@ -75,5 +75,5 @@ PY
     --trained "$run/rsiagent" --output "$run/test-rsiagent"
 "$py" -m hle_diamond compare --initial "$run/test-initial" --frozen "$run/test-rsiagent" \
     --output "$run/compare-rsiagent.json"
-"$py" jobs/evobench-hle/scripts/summarize_evobench_runs.py --baseline-dir "$run/baseline" \
+"$py" scripts/common/summarize_evobench_runs.py --baseline-dir "$run/baseline" \
     --train-dir "$run/rsiagent" --test-dir "$run/test-rsiagent" "${prices[@]}"

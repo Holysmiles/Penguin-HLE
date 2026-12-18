@@ -6,7 +6,7 @@
 
 ```bash
 cd ~/penguinharness-env/Penguin-HLE-RSIAgent-v2
-runner=jobs/evobench-hle/scripts/run_exp3_rsiagent_v2.sh
+runner=scripts/evobench-hle/run_exp3_rsiagent_v2.sh
 bash "$runner" gemini-hydrogen --check
 bash "$runner" gpt-6.2-sol --check
 ```
@@ -26,7 +26,7 @@ bash "$runner" gpt-6.2-sol --check
 cd ~/penguinharness-env/Penguin-HLE-RSIAgent-v2
 py=../Penguin-HLE/.venv/bin/python
 "$py" -B -m unittest -v hle_diamond.optimizer.test_rsiagent_v2
-"$py" -B jobs/evobench-hle/scripts/smoke_rsiagent_v2.py
+"$py" -B scripts/evobench-hle/smoke_rsiagent_v2.py
 ```
 
 冒烟程序使用真实 Docker、Penguin CLI 和本地模拟服务，基于 3 道训练题和 1 道留出题。其输出中的准确率只用于断言流程。冒烟程序自动清理自己创建的临时目录。
@@ -39,11 +39,11 @@ py=../Penguin-HLE/.venv/bin/python
 cd ~/penguinharness-env/Penguin-HLE-RSIAgent-v2
 git status -sb
 git describe --tags --exact-match
-tmux new-session -d -s exp3-rsia-v2-gemini -c "$PWD"   'bash jobs/evobench-hle/scripts/run_exp3_rsiagent_v2.sh gemini-hydrogen --run 6'
+tmux new-session -d -s exp3-rsia-v2-gemini -c "$PWD"   'bash scripts/evobench-hle/run_exp3_rsiagent_v2.sh gemini-hydrogen --run 6'
 tmux attach -t exp3-rsia-v2-gemini
 ```
 
-按 `Ctrl+B` 再按 `D` 可断开查看。也可直接前台执行 `bash jobs/evobench-hle/scripts/run_exp3_rsiagent_v2.sh gemini-hydrogen --run 6`。两条启动命令选一种。Sol 使用 `gpt-6.2-sol`，独立会话名可用 `exp3-rsia-v2-sol`。
+按 `Ctrl+B` 再按 `D` 可断开查看。也可直接前台执行 `bash scripts/evobench-hle/run_exp3_rsiagent_v2.sh gemini-hydrogen --run 6`。两条启动命令选一种。Sol 使用 `gpt-6.2-sol`，独立会话名可用 `exp3-rsia-v2-sol`。
 
 ## 4. 查看进度和验收
 
@@ -55,7 +55,7 @@ train="$out/rsiagent-v2"
 host="$train/attempt-001/optimizer/penguin-optimizer"
 tmux capture-pane -pt exp3-rsia-v2-gemini -S -25
 ls "$host"
-bash jobs/evobench-hle/scripts/run_exp3_rsiagent_v2.sh "$model" --audit
+bash scripts/evobench-hle/run_exp3_rsiagent_v2.sh "$model" --audit
 ```
 
 `--audit` 在正式流程结束后执行，或在已有结果上重复执行。它重查基线和冻结状态、逐题回执、留出对照和汇总文件，不调用模型。训练输出中的 `coverage` 是已获有效判定的不同训练题数，`verified_answers` 是不同题号与答案组合的有效判定数。后者可超过 32。测试只运行一轮。

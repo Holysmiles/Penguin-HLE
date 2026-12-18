@@ -78,7 +78,7 @@ The 32/128 experiment is separate from the default HLE-Diamond data.
 Use [RSIAgent V3](../docs/rsiagent/v3.zh-CN.md) for comparisons with SkillOpt and
 SkillAdam. It uses one continuous Penguin session with optional feedback, then
 evaluates a frozen Skill in the standard HLE runner. Run
-`bash jobs/evobench-hle/scripts/run_exp3_rsiagent_v3.sh gemini-hydrogen --check`
+`bash scripts/evobench-hle/run_exp3_rsiagent_v3.sh gemini-hydrogen --check`
 to verify the shared references without model calls.
 
 ### Historical variants

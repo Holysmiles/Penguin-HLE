@@ -152,7 +152,7 @@ def run(root, port):
     assert tr["tokens"]["total"] > 0
     assert tr["rsiagent"]["plugin_reads"] >= 1 and tr["rsiagent"]["max_turns"] == -1
     assert tr["rsiagent"]["verified_answers"] == tr["rsiagent"]["verifier_attempts"] == 4
-    subprocess.run([sys.executable, "-B", "jobs/evobench-hle/scripts/summarize_evobench_runs.py",
+    subprocess.run([sys.executable, "-B", "scripts/common/summarize_evobench_runs.py",
                     "--baseline-dir",root / "baseline", "--train-dir",root / "rsiagent-v2",
                     "--test-dir",root / "frozen"], check=True)
 

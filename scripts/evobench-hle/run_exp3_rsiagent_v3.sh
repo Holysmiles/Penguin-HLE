@@ -29,7 +29,7 @@ if [[ "$mode" == --status || "$mode" == --watch ]]; then
 fi
 source "$HOME/.config/hle/env.sh"
 settings=(--config "$cfg" --target penguin --model "$model")
-PYTHONPATH="$PWD" "$py" jobs/evobench-hle/scripts/check_exp3_config.py "$cfg" "$model" "$shared"
+PYTHONPATH="$PWD" "$py" scripts/evobench-hle/check_exp3_config.py "$cfg" "$model" "$shared"
 echo "V3 output: $run"
 if [[ "$mode" == --check-config ]]; then exit 0; fi
 if [[ ! -f "$shared/baseline/run.json" || ! -f "$shared/test-initial/run.json" ]]; then
@@ -104,4 +104,4 @@ for method in ("skillopt", "skilladam"):
 print("RSIAgent preflight OK:", name, "one continuous session, up to 28800s, 32 final submissions, held-out 128")
 PY
 [[ "$mode" != --check ]] || exit 0
-source jobs/evobench-hle/scripts/v3_pipeline.bash
+source scripts/common/v3_pipeline.bash

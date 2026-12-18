@@ -151,7 +151,7 @@ def run(root, port):
             workers=3
             settings=(--config "$run/config.json")
             prices=()
-            source jobs/evobench-hle/scripts/v3_pipeline.bash
+            source scripts/common/v3_pipeline.bash
         """, "smoke", sys.executable, root, mode], check=True,
                        env={**os.environ, "FIXTURE_KEY": "fixture-only-local-81364"})
 
@@ -177,7 +177,7 @@ def run(root, port):
     meta = json.loads((root / "test-rsiagent-v3/cases/1/holdout-marker/result.json").read_text())
     assert meta["metadata"]["skill_reads"]["status"] == "verified"
     from importlib.util import spec_from_file_location, module_from_spec
-    spec = spec_from_file_location("metrics", Path(__file__).with_name("summarize_evobench_runs.py"))
+    spec = spec_from_file_location("metrics", Path(__file__).resolve().parents[1] / "common/summarize_evobench_runs.py")
     metrics = module_from_spec(spec)
     spec.loader.exec_module(metrics)
     tr = metrics.summarize_train_dir(root / "rsiagent-v3", root / "baseline")
@@ -186,7 +186,7 @@ def run(root, port):
     assert tr["tokens"]["total"] > 0
     assert tr["rsiagent"]["submitted_train"]["correct"] == 3
     assert tr["rsiagent"]["feedback_requests"] == 2
-    subprocess.run([sys.executable, "-B", "jobs/evobench-hle/scripts/summarize_evobench_runs.py",
+    subprocess.run([sys.executable, "-B", "scripts/common/summarize_evobench_runs.py",
                     "--baseline-dir",root / "baseline", "--train-dir",root / "rsiagent-v3",
                     "--test-dir",root / "test-rsiagent-v3"], check=True)
 

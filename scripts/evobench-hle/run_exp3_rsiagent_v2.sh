@@ -79,5 +79,5 @@ fi
 "$py" -m hle_diamond compare --initial "$shared/test-initial" --frozen "$run/test-rsiagent-v2" \
     --output "$run/compare-rsiagent-v2.json"
 audit_run
-"$py" jobs/evobench-hle/scripts/summarize_evobench_runs.py --baseline-dir "$shared/baseline" \
+"$py" scripts/common/summarize_evobench_runs.py --baseline-dir "$shared/baseline" \
     --train-dir "$run/rsiagent-v2" --test-dir "$run/test-rsiagent-v2" "${prices[@]}"

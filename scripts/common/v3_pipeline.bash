@@ -50,5 +50,5 @@ stage compare
 stage audit
 audit_run
 stage summarize
-"$py" jobs/evobench-hle/scripts/summarize_evobench_runs.py --baseline-dir "$shared/baseline" \
+"$py" scripts/common/summarize_evobench_runs.py --baseline-dir "$shared/baseline" \
     --train-dir "$run/rsiagent-v3" --test-dir "$run/test-rsiagent-v3" "${prices[@]}"
