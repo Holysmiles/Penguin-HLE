@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from hle_diamond.optimizer.engine import HEADLESS_CLI, PENGUIN_ADAPTER, _copy_redacted, _workspace_mounts
+from hle_diamond.optimizer.engine import BOOT, HEADLESS_CLI, PENGUIN_ADAPTER, _copy_redacted, _workspace_mounts
 
 
 class PenguinLauncherTest(unittest.TestCase):
@@ -68,3 +68,9 @@ class PenguinLauncherTest(unittest.TestCase):
         dest = io.BytesIO()
         _copy_redacted(io.BytesIO(data), dest, key)
         self.assertEqual(dest.getvalue(), data.replace(key, b"[REDACTED]"))
+
+    def test_boot_copies_optimizer_skill_as_real_directory(self):
+        # PenguinHarness 0.2.20 ignores symlinked directories in listInstalledSkills().
+        self.assertNotIn('ln -s /toolkit "$skills/$HLE_OPTIMIZER_SKILL"', BOOT)
+        self.assertIn('mkdir -p "$skills/$HLE_OPTIMIZER_SKILL"', BOOT)
+        self.assertIn('cp -R /toolkit/. "$skills/$HLE_OPTIMIZER_SKILL/"', BOOT)

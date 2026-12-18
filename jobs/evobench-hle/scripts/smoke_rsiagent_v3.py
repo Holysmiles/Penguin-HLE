@@ -198,6 +198,12 @@ def run(root, port):
     assert report["observations"]["main_tool_outputs_with_plugin_heading"] >= 1
     assert report["observations"]["main_subagent_calls"] == 1
     print("Paired audit passed.")
+    traces = sorted((root / "rsiagent-v3/attempt-001/optimizer/penguin-optimizer/engine/penguin-logs/penguin/traces").rglob("*.jsonl"))
+    assert traces, "Missing Penguin training traces"
+    system_prompts = [json.loads(line)["payload"]["system_prompt"] for path in traces for line in path.read_text().splitlines()
+                      if line and json.loads(line).get("type") == "session_meta"]
+    assert any("`rsiagent`" in sp for sp in system_prompts), "Native Penguin system_prompt did not register rsiagent Skill"
+    print("Native Penguin system_prompt registered rsiagent Skill.")
     from hle_diamond.optimizer.rsiagent_v3 import verify_export
     frozen = json.loads((root / "rsiagent-v3/frozen.json").read_text())
     verify_export(root / "rsiagent-v3", frozen)
