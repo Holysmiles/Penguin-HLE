@@ -2,13 +2,13 @@
 # Run ONLY the continuous Experiment 3 RSIAgent condition. Never regenerate old baselines.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 3 ]]; then
-    echo 'Usage: run_exp3_rsiagent_v3.sh gemini-hydrogen|gpt-6.2-sol [--check|--status|--watch|--audit|--run|--resume] [workers=6]' >&2
+    echo 'Usage: run_exp3_rsiagent_v3.sh gemini-hydrogen|gpt-6.2-sol [--check-config|--check|--status|--watch|--audit|--run|--resume] [workers=6]' >&2
     exit 2
 fi
 model="$1"
 mode="${2:---check}"
 workers="${3:-6}"
-case "$mode" in --check|--run|--resume|--status|--watch|--audit) ;; *) exit 2 ;; esac
+case "$mode" in --check-config|--check|--run|--resume|--status|--watch|--audit) ;; *) exit 2 ;; esac
 [[ "$workers" =~ ^[1-9][0-9]*$ ]] || exit 2
 case "$model" in
   gemini-hydrogen) prices=(--price-in 5.25 --price-cache 0.2625 --price-out 26.25) ;;
@@ -20,17 +20,21 @@ export PYTHONDONTWRITEBYTECODE=1
 base="$(realpath ../Penguin-HLE)"
 py="$base/.venv/bin/python"
 cfg="$base/hle_diamond/config.local.json"
-shared="$base/jobs/evobench-hle/runs/exp3/$model"
-run="jobs/evobench-hle/runs/exp3-rsiagent-v3/$model"
-if [[ "$model" == gemini-hydrogen ]]; then
-    run="jobs/evobench-hle/runs/exp3-rsiagent-v3-medium/$model"
-fi
+shared="$base/jobs/evobench-hle/runs/exp3-judge-1017/$model"
+run="jobs/evobench-hle/runs/exp3-rsiagent-v3-judge-1017/$model"
 if [[ "$mode" == --status || "$mode" == --watch ]]; then
     "$py" -m hle_diamond.optimizer.v3_operations "$run" "${mode#--}"
     exit 0
 fi
 source "$HOME/.config/hle/env.sh"
 settings=(--config "$cfg" --target penguin --model "$model")
+PYTHONPATH="$PWD" "$py" jobs/evobench-hle/scripts/check_exp3_config.py "$cfg" "$model" "$shared"
+echo "V3 output: $run"
+if [[ "$mode" == --check-config ]]; then exit 0; fi
+if [[ ! -f "$shared/baseline/run.json" || ! -f "$shared/test-initial/run.json" ]]; then
+    echo "Missing 1017 baselines. First run run_exp3_model.sh $model with the new judge." >&2
+    exit 2
+fi
 "$py" - "$model" "$shared" "$cfg" <<'PY'
 from pathlib import Path
 import sys
@@ -47,12 +51,12 @@ fixed = metadata(cfg, manifest)
 expected = ("gemini-4-hydrogen", "medium") if name == "gemini-hydrogen" else (name, "max")
 require(cfg.optimizer_model().public == cfg.model.public and
         (fixed["model"]["model"], fixed["model"]["thinking"]) == expected and
-        (fixed["judge"]["model"], fixed["judge"]["thinking"]) == ("deepseek-flash", "max")
+        (fixed["judge"]["model"], fixed["judge"]["thinking"]) == ("deepseek-v4.1-flash-1017", "max")
         and fixed["timeout"] == 2400, "Incompatible Experiment 3 model, timeout or judge")
 settings = settings_for(cfg)
 if name == "gemini-hydrogen":
     require(settings["gemini_policy"]["all_sessions"] == "MEDIUM", "Missing Gemini effort lock")
-    print("Gemini all sessions MEDIUM | separate deepseek-flash judge max")
+    print("Gemini all sessions MEDIUM | separate deepseek-v4.1-flash-1017 judge max")
 require(settings["timeout"] == 28800, "Formal training budget is eight hours")
 inputs(cfg, manifest)
 split_ids = {}

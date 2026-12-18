@@ -148,7 +148,10 @@ def transport(profile, timeout, ledger):
         server.deadline = timeout
         server.remote, server.record = profile, record
         local = f"http://127.0.0.1:{server.server_port}{server.origin.path.rstrip('/')}"
-        server.local = Profile({**profile.public, "base_url": local}, secrets.token_urlsafe(32))
+        # The outer V3 transport logs the original level and pins it at the final hop.
+        public = {**profile.public, "base_url": local}
+        public.pop("pin_thinking", None)
+        server.local = Profile(public, secrets.token_urlsafe(32))
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:

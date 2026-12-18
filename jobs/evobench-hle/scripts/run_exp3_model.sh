@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Run Experiment 3 (fixed PenguinHarness, Evo-Bench HLE 160 tasks, test --repeat 1 by default)
-# for one logical model: deepseek-v4.1-flash | gpt-6.2-sol | gpt-6-luna | gemini-hydrogen
+# for one logical model: gemini-hydrogen | gpt-6.2-sol
 #
 # Usage:
 #   bash jobs/evobench-hle/scripts/run_exp3_model.sh <model> [workers] [methods...]
 # Examples:
-#   bash jobs/evobench-hle/scripts/run_exp3_model.sh deepseek-v4.1-flash 4
+#   bash jobs/evobench-hle/scripts/run_exp3_model.sh gemini-hydrogen --check
 #   bash jobs/evobench-hle/scripts/run_exp3_model.sh gpt-6.2-sol 4 skillopt skilladam rrsi
 #   bash jobs/evobench-hle/scripts/run_exp3_model.sh gemini-hydrogen 4
 
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
-  echo "Usage: $0 <deepseek-v4.1-flash|gpt-6.2-sol|gpt-6-luna|gemini-hydrogen> [workers=6] [methods...]" >&2
+  echo "Usage: $0 <gemini-hydrogen|gpt-6.2-sol> [workers=6] [methods...]" >&2
   exit 1
 fi
 
@@ -47,9 +47,7 @@ for method in "${METHODS[@]}"; do
 done
 
 case "$MODEL" in
-  deepseek-v4.1-flash) PRICE_ARGS=(--price-in 1.0 --price-cache 0.02 --price-out 4.0) ;;
   gpt-6.2-sol)         PRICE_ARGS=(--price-in 0.34 --price-cache 0.017 --price-out 1.70) ;;
-  gpt-6-luna)          PRICE_ARGS=() ;;
   gemini-hydrogen)     PRICE_ARGS=(--price-in 5.25 --price-cache 0.2625 --price-out 26.25) ;;
   *)
     echo "Unsupported model: $MODEL" >&2
@@ -65,10 +63,13 @@ source "$REPO/.venv/bin/activate"
 source "$HOME/.config/hle/env.sh"
 
 CONFIG="hle_diamond/config.local.json"
-RUN_DIR="jobs/evobench-hle/runs/exp3/$MODEL"
+RUN_DIR="jobs/evobench-hle/runs/exp3-judge-1017/$MODEL"
 COND=(--config "$CONFIG" --target penguin --model "$MODEL")
 SUMMARIZE="$REPO/jobs/evobench-hle/scripts/summarize_evobench_runs.py"
 
+PYTHONPATH="$REPO" python jobs/evobench-hle/scripts/check_exp3_config.py "$CONFIG" "$MODEL" "$RUN_DIR"
+if [[ "$WORKERS" == --check ]]; then exit 0; fi
+[[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid worker count" >&2; exit 2; }
 mkdir -p "$RUN_DIR"
 
 # hle_diamond returns exit code 2 when a stage finishes every case and writes its

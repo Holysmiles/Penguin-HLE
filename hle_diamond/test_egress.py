@@ -53,6 +53,48 @@ def upstream():
 
 
 class EgressTests(unittest.TestCase):
+    def test_fixed_effort_for_experiment_3(self):
+        for model, protocol, level, path in (
+            ("gpt-6.2-sol", "openai-responses", "max", "/v1/responses"),
+            ("gemini-4-hydrogen", "google-generative-ai", "medium",
+             "/v1/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"),
+        ):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as work, upstream() as (fixture, calls):
+                profile = Profile({**fixture.public, "model": model, "protocol": protocol,
+                                   "thinking": level, "pin_thinking": True}, fixture.key)
+                with ModelRelay(work, profile, 8) as relay:
+                    for child in ("low", "high", None):
+                        if protocol == "openai-responses":
+                            body = {"model": model, "input": "fixture"}
+                            if child:
+                                body["reasoning"] = {"effort": child, "summary": "auto"}
+                        else:
+                            body = {"contents": []}
+                            if child:
+                                body["generationConfig"] = {"thinkingConfig": {
+                                    "thinkingLevel": child.upper(), "thinkingBudget": 128, "includeThoughts": True}}
+                        conn = UnixHTTP(relay.socket_path)
+                        conn.request("POST", path, json.dumps(body), {
+                            "Authorization": "Bearer " + relay.profile.key, "Content-Type": "application/json"})
+                        response = conn.getresponse()
+                        response.read()
+                        conn.close()
+                        self.assertEqual(response.status, 200)
+                        sent = calls[-1][2]
+                        if protocol == "openai-responses":
+                            self.assertEqual(sent["model"], model)
+                            self.assertEqual(sent["reasoning"]["effort"], "max")
+                            if child:
+                                self.assertEqual(sent["reasoning"]["summary"], "auto")
+                        else:
+                            cfg = sent["generationConfig"]["thinkingConfig"]
+                            self.assertEqual(cfg["thinkingLevel"], "MEDIUM")
+                            self.assertNotIn("thinkingBudget", cfg)
+                            if child:
+                                self.assertTrue(cfg["includeThoughts"])
+                    self.assertEqual(len(calls), 3)
+                    self.assertTrue(all(v["thinking_level"].lower() == level for v in relay.receipts))
+
     def test_allow_only_authenticated_inference_on_selected_model_route(self):
         with tempfile.TemporaryDirectory() as work, upstream() as (profile, calls), ModelRelay(work, profile, 8) as relay:
             def call(path, body, token=None):

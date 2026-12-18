@@ -82,6 +82,45 @@ def input_images(body, expected):
     return result
 
 
+def _pin_thinking(profile, body):
+    """Apply the selected experiment profile to every call, including child sessions."""
+    if not profile.get("pin_thinking"):
+        return None
+    level = profile["thinking"]
+    if profile["protocol"] == "openai-responses":
+        reasoning = body.get("reasoning")
+        if reasoning is None:
+            reasoning = body["reasoning"] = {}
+        if not isinstance(reasoning, dict):
+            raise ValueError("Malformed reasoning")
+        reasoning["effort"] = level
+        return level
+    if profile["protocol"] != "google-generative-ai":
+        raise ValueError("Unsupported fixed thinking protocol")
+    def field(obj, name, alias):
+        if name in obj and alias in obj:
+            raise ValueError("Ambiguous Gemini fields")
+        if alias in obj:
+            obj[name] = obj.pop(alias)
+        cfg = obj.setdefault(name, {})
+        if not isinstance(cfg, dict):
+            raise ValueError("Malformed Gemini configuration")
+        return cfg
+    gen = field(body, "generationConfig", "generation_config")
+    thinking = field(gen, "thinkingConfig", "thinking_config")
+    allowed = {"thinkingLevel", "thinking_level", "thinkingBudget", "thinking_budget",
+               "includeThoughts", "include_thoughts"}
+    if thinking.keys() - allowed:
+        raise ValueError("Unknown Gemini thinking field")
+    include = thinking.get("includeThoughts", thinking.get("include_thoughts"))
+    if include is not None and type(include) is not bool:
+        raise ValueError("Invalid includeThoughts")
+    result = gen["thinkingConfig"] = {"thinkingLevel": level.upper()}
+    if include is not None:
+        result["includeThoughts"] = include
+    return level.upper()
+
+
 class ModelRelay:
     """Keep the upstream key and selected route on the host, exposing only local inference."""
 
@@ -201,6 +240,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 # Penguin's bundled Google SDK sends HIGH for xhigh.
                 thinking["thinkingLevel"] = "XHIGH"
+            effort = _pin_thinking(relay.upstream.public, body)
             images = input_images(body, relay.expected)
             # Send the exact object checked above even when a client used duplicate JSON keys.
             wire = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
@@ -212,6 +252,8 @@ class _Handler(BaseHTTPRequestHandler):
         entry = {"path": dest.path, "model": relay.upstream.public["model"], "images": images, "status": None}
         if relay.google_xhigh:
             entry["thinking_level"] = "XHIGH"
+        if effort is not None:
+            entry["thinking_level"] = effort
         relay.receipts.append(entry)
         cls = HTTPSConnection if relay.origin.scheme == "https" else HTTPConnection
         conn = cls(relay.origin.hostname, relay.origin.port, timeout=relay.timeout)

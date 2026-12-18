@@ -27,10 +27,20 @@ def _path(value: str, base: Path) -> Path:
 
 
 def _profile(raw: dict, base: Path) -> Profile:
-    fields = {"model", "protocol", "base_url", "thinking", "api_key_env", "api_key_file", "hle_file", "hle_route"}
+    fields = {"model", "protocol", "base_url", "thinking", "api_key_env", "api_key_file", "hle_file", "hle_route", "pin_thinking"}
     if extra := raw.keys() - fields:
         raise ValueError(f"Unknown model profile fields: {sorted(extra)}")
     public = {k: raw[k] for k in ("model", "protocol", "thinking") if k in raw}
+    if "pin_thinking" in raw:
+        if type(raw["pin_thinking"]) is not bool:
+            raise ValueError("pin_thinking must be a boolean")
+        if raw["pin_thinking"]:
+            if (raw.get("protocol"), raw.get("model"), raw.get("thinking")) not in {
+                ("google-generative-ai", "gemini-4-hydrogen", "medium"),
+                ("openai-responses", "gpt-6.2-sol", "max"),
+            }:
+                raise ValueError("Unsupported fixed thinking profile")
+            public["pin_thinking"] = True
     url = raw.get("base_url", "")
     key = os.environ.get(raw.get("api_key_env", ""), "")
     if "api_key_file" in raw:
