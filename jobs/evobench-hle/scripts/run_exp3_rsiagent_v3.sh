@@ -17,7 +17,8 @@ case "$model" in
 esac
 cd "$(dirname "$(realpath "$0")")/../../.."
 export PYTHONDONTWRITEBYTECODE=1
-base="$(realpath ../Penguin-HLE)"
+base="$(realpath .)"
+if [[ ! -f "$base/hle_diamond/config.local.json" && -d ../Penguin-HLE ]]; then base="$(realpath ../Penguin-HLE)"; fi
 py="$base/.venv/bin/python"
 cfg="$base/hle_diamond/config.local.json"
 shared="$base/jobs/evobench-hle/runs/exp3-judge-1017/$model"
