@@ -9,7 +9,9 @@ import os
 import re
 import secrets
 import socketserver
+import ssl
 import threading
+import time
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from http.server import BaseHTTPRequestHandler
 from io import BytesIO
@@ -30,6 +32,53 @@ RESPONSE_HEADERS = {"content-type", "retry-after", "x-request-id", "request-id"}
 
 def forwarder_path():
     return Path(__file__).with_name("model_forward.py")
+
+
+def _connect_gpt(conn, transport_budget):
+    """Only retry connection setup. The caller sends the HTTP request once."""
+    started = time.monotonic()
+    path = os.environ.get("HLE_CONNECT_LOG")
+
+    def note(attempt, state):
+        if path:
+            try:
+                with open(path, "a", encoding="utf-8") as log:
+                    log.write(
+                        json.dumps(
+                            dict(
+                                at=time.time(),
+                                attempt=attempt,
+                                state=state,
+                                seconds=round(time.monotonic() - started, 3),
+                            )
+                        )
+                        + "\n"
+                    )
+            except OSError:
+                pass
+
+    for attempt in range(1, 5):
+        remaining = transport_budget - (time.monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError("Connection budget exhausted")
+        conn.timeout = min(12, remaining)
+        try:
+            conn.connect()
+        except ssl.SSLCertVerificationError:
+            conn.close()
+            note(attempt, "certificate_error")
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            conn.close()
+            note(attempt, type(exc).__name__)
+            if attempt == 4:
+                raise
+            time.sleep(0.25 * attempt)
+        else:
+            conn.timeout = transport_budget
+            conn.sock.settimeout(transport_budget)
+            note(attempt, "connected")
+            return
 
 
 def policy_digest():
@@ -80,6 +129,85 @@ def input_images(body, expected):
                 if isinstance(turn, dict) and turn.get("role") == "user":
                     visit(turn.get("content", turn.get("parts")))
     return result
+
+
+def _pin_thinking(profile, body):
+    """Apply the selected experiment profile to every call, including child sessions."""
+    if not profile.get("pin_thinking"):
+        return None
+    level = profile["thinking"]
+    if profile["protocol"] == "openai-responses":
+        reasoning = body.get("reasoning")
+        if reasoning is None:
+            reasoning = body["reasoning"] = {}
+        if not isinstance(reasoning, dict):
+            raise ValueError("Malformed reasoning")
+        reasoning["effort"] = level
+        return level
+    if profile["protocol"] != "google-generative-ai":
+        raise ValueError("Unsupported fixed thinking protocol")
+
+    def field(obj, name, alias):
+        if name in obj and alias in obj:
+            raise ValueError("Ambiguous Gemini fields")
+        if alias in obj:
+            obj[name] = obj.pop(alias)
+        cfg = obj.setdefault(name, {})
+        if not isinstance(cfg, dict):
+            raise ValueError("Malformed Gemini configuration")
+        return cfg
+
+    gen = field(body, "generationConfig", "generation_config")
+    thinking = field(gen, "thinkingConfig", "thinking_config")
+    allowed = {
+        "thinkingLevel",
+        "thinking_level",
+        "thinkingBudget",
+        "thinking_budget",
+        "includeThoughts",
+        "include_thoughts",
+    }
+    if thinking.keys() - allowed:
+        raise ValueError("Unknown Gemini thinking field")
+    include = thinking.get("includeThoughts", thinking.get("include_thoughts"))
+    if include is not None and type(include) is not bool:
+        raise ValueError("Invalid includeThoughts")
+    result = gen["thinkingConfig"] = {"thinkingLevel": level.upper()}
+    if include is not None:
+        result["includeThoughts"] = include
+    return level.upper()
+
+
+def record_signal(line, entry):
+    """Capture only structured termination metadata from the upstream SSE stream."""
+    if not line.startswith(b"data:"):
+        return
+    try:
+        data = json.loads(line[5:])
+        if not isinstance(data, dict):
+            return
+        kind = data.get("type")
+        response = data.get("response") or {}
+        if kind == "response.incomplete" and (response.get("incomplete_details") or {}).get("reason") == "content_filter":
+            entry["block"] = "content_filter"
+        if kind == "response.refusal.done" or (
+            kind == "response.completed"
+            and any(
+                part.get("type") == "refusal"
+                for obj in response.get("output", [])
+                if isinstance(obj, dict)
+                for part in obj.get("content", [])
+                if isinstance(part, dict)
+            )
+        ):
+            entry["block"] = "refusal"
+        block = (data.get("promptFeedback") or {}).get("blockReason")
+        candidate = (data.get("candidates") or [{}])[0]
+        for name, value in (("block", block), ("finish", candidate.get("finishReason"))):
+            if isinstance(value, str) and re.fullmatch(r"[A-Z_]{1,50}", value):
+                entry[name] = value
+    except (ValueError, TypeError, IndexError, KeyError, AttributeError, RecursionError):
+        pass
 
 
 class ModelRelay:
@@ -201,6 +329,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 # Penguin's bundled Google SDK sends HIGH for xhigh.
                 thinking["thinkingLevel"] = "XHIGH"
+            effort = _pin_thinking(relay.upstream.public, body)
             images = input_images(body, relay.expected)
             # Send the exact object checked above even when a client used duplicate JSON keys.
             wire = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
@@ -212,11 +341,16 @@ class _Handler(BaseHTTPRequestHandler):
         entry = {"path": dest.path, "model": relay.upstream.public["model"], "images": images, "status": None}
         if relay.google_xhigh:
             entry["thinking_level"] = "XHIGH"
+        if effort is not None:
+            entry["thinking_level"] = effort
+        started = time.monotonic()
         relay.receipts.append(entry)
         cls = HTTPSConnection if relay.origin.scheme == "https" else HTTPConnection
         conn = cls(relay.origin.hostname, relay.origin.port, timeout=relay.timeout)
         try:
             forwarded["Accept-Encoding"] = "identity"
+            if cls is HTTPSConnection and relay.upstream.public["model"] == "gpt-6.2-sol":
+                _connect_gpt(conn, relay.timeout)
             conn.request("POST", dest.path + ("?" + urlencode(query) if query else ""),
                          body=wire, headers=forwarded)
             response = conn.getresponse()
@@ -238,12 +372,22 @@ class _Handler(BaseHTTPRequestHandler):
                     self.send_header(key, value)
             self.send_header("Connection", "close")
             self.end_headers()
+            observe = protocol in ("openai-responses", "google-generative-ai") and "text/event-stream" in response.getheader("content-type", "")
+            pending = b""
             while chunk := response.read1(64 * 1024):
+                if observe:
+                    lines = (pending + chunk).split(b"\n")
+                    pending = lines.pop()[-262144:]
+                    for line in lines:
+                        record_signal(line, entry)
                 self.wfile.write(chunk)
                 self.wfile.flush()
+            if pending:
+                record_signal(pending, entry)
         except (OSError, HTTPException) as exc:
             entry["transport_error"] = type(exc).__name__
             if entry["status"] is None:
                 self.send_error(502, "Inference transport failed")
         finally:
+            entry["seconds"] = round(time.monotonic() - started, 4)
             conn.close()

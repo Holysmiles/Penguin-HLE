@@ -177,7 +177,7 @@ chronological matrix IDs (mNNNNN). Freeze the State of the last selected matrix.
 
 
 def train(*, method, toolkit_checkout, model, target, baseline, initial_state, output, rollout, settings,
-          target_model=None, source_checkout=None, target_image=None):
+          target_model=None, source_checkout=None, target_image=None, allow_mixed_models=False):
     """Train with Penguin's model route and collect rollouts on the Target's route."""
     from .engine import run_penguin
 
@@ -187,7 +187,9 @@ def train(*, method, toolkit_checkout, model, target, baseline, initial_state, o
     check_mode(method, mode, target)
     optimizer_route = public_route(model)
     target_route = public_route(target_model) if target_model is not None else optimizer_route
-    if target_route.get("model") != model["model"] or target_route.get("thinking") != model.get("thinking"):
+    if not allow_mixed_models and any(
+        target_route.get(field) != optimizer_route.get(field) for field in ("model", "thinking")
+    ):
         raise ValueError("Optimizer and Target must use the same model ID and thinking level")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)

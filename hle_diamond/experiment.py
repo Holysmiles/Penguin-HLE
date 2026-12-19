@@ -6,7 +6,10 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 import tempfile
+import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,6 +19,8 @@ from threading import Event
 from agents.agent_state import state_digest
 
 from .config import _path
+from .incident import monitor
+from .refusal import kind as refusal_kind
 from .data.grade import (PROMPT_HASH, VERIFIER_TIMEOUT_MULTIPLIERS, grade_with_timeout,
                          record_verifier_timeout, verifier_attempt_timeouts)
 from .data.verify import task_verifier_timeout
@@ -25,6 +30,83 @@ from .runtime import AGENTS, TargetEnvironment, adapter_digest, digest_file, ima
 MAX_AGENT_TIMEOUT_RETRIES = 2
 FAILED_STATUSES = ("execution_error", "unsupported", "grading_error")
 SCORE_FIELDS = ("status", "score", "error_type", "verifier_timeout_count")
+
+
+def _fmt_duration(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{s:02d}s"
+    return f"{s}s"
+
+
+class ProgressTracker:
+    """Thread-safe stderr progress bar for baseline, test, and optimizer rollouts."""
+
+    def __init__(self, label: str, total: int, workers: int = 1):
+        self.label = label
+        self.total = max(0, int(total))
+        self.workers = max(1, int(workers))
+        self.done = 0
+        self.fresh = 0
+        self.graded = 0
+        self.correct = 0
+        self.timeouts = 0
+        self.errors = 0
+        self.start = time.monotonic()
+        self.lock = threading.Lock()
+        self._emit(f"[START] {self.label} | total={self.total} | workers={self.workers}")
+
+    def _emit(self, line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
+    def update(self, row: dict, repeat: int, *, cached: bool = False) -> None:
+        with self.lock:
+            self.done += 1
+            if not cached:
+                self.fresh += 1
+            status = row.get("status")
+            score = row.get("score")
+            err_type = row.get("error_type")
+            if status == "graded" and score in (0, 1):
+                self.graded += 1
+                self.correct += int(score)
+                if err_type == "AgentTimeoutError":
+                    self.timeouts += 1
+                    mark = "TO(0)"
+                else:
+                    mark = "OK(1)" if score == 1 else "NO(0)"
+            else:
+                self.errors += 1
+                mark = f"ERR({err_type or status})"
+
+            width = 20
+            ratio = min(1.0, self.done / self.total) if self.total else 1.0
+            filled = int(round(ratio * width))
+            bar = "[" + ("#" * filled) + ("-" * (width - filled)) + "]"
+            pct = 100.0 * ratio
+            acc = f"{self.correct}/{self.graded} ({100.0 * self.correct / self.graded:.1f}%)" if self.graded else "0/0"
+            elapsed = time.monotonic() - self.start
+            remaining = max(0, self.total - self.done)
+            if self.fresh > 0 and remaining > 0:
+                eta = _fmt_duration(elapsed * remaining / self.fresh)
+            elif remaining == 0:
+                eta = "0s"
+            else:
+                eta = "--"
+            case_sec = row.get("elapsed_seconds")
+            case_t = "cached" if cached else (_fmt_duration(case_sec) if isinstance(case_sec, (int, float)) else "?")
+            case_id = str(row.get("id", "?"))
+            if len(case_id) > 18:
+                case_id = case_id[:15] + "..."
+            self._emit(
+                f"{self.label} {bar} {self.done}/{self.total} ({pct:5.1f}%) | "
+                f"acc {acc} | r{repeat} {case_id} {mark} {case_t} | "
+                f"elapsed {_fmt_duration(elapsed)} | ETA {eta}"
+            )
 
 
 def read(path):
@@ -140,6 +222,10 @@ def evaluate_case(cfg, env, task, state, expected_state, case, repeat, *, source
 
     judge = {**cfg.judge.public, "api_key": cfg.judge.key}
     while not row or row["status"] != "graded":
+        if refusal_kind(row):
+            # A safety rejection has an explicit terminal reason. Never use
+            # transport retries to keep sending the same rejected request.
+            break
         if row and exhausted_verifier_timeout(row):
             break
         agent_timeouts = row.get("agent_timeout_count", 0) if row else 0
@@ -191,14 +277,23 @@ def evaluate_case(cfg, env, task, state, expected_state, case, repeat, *, source
     return row
 
 
-def evaluate(cfg, env, tasks, state, directory, repeat=1, *, scores_only=False, source=None):
+def evaluate(cfg, env, tasks, state, directory, repeat=1, *, scores_only=False, source=None, progress=None):
     directory.mkdir(parents=True, exist_ok=True)
     expected_state = state_digest(state)
     records = []
     for rep in range(1, repeat + 1):
         for task in tasks:
             case = directory / "cases" / str(rep) / task["id"]
-            row = evaluate_case(cfg, env, task, state, expected_state, case, rep, source=source)
+            res_file = case / "result.json"
+            was_done = False
+            if res_file.exists():
+                try:
+                    was_done = read(res_file).get("status") == "graded"
+                except Exception:
+                    was_done = False
+            row = monitor(evaluate_case, cfg, env, task, state, expected_state, case, rep, source=source)
+            if progress is not None:
+                progress.update(row, rep, cached=was_done)
             records.append({k: row[k] for k in SCORE_FIELDS if k in row} if scores_only else row)
     return records
 
@@ -252,11 +347,13 @@ def run_stage(cfg, args):
         require_match(output / "run.json", meta)
         snapshot(src, state)
         workers = min(args.workers, len(tasks))
+        stage_tag = f"[{args.stage.upper()} {cfg.target}/{cfg.logical_model}" + (f"/{parent['method']}" if parent else "") + "]"
+        progress = ProgressTracker(stage_tag, len(tasks) * args.repeat, workers=workers)
 
         def evaluate_batch(batch):
             with TargetEnvironment(cfg, target_image, fixed["adapter_sha256"]) as env:
                 return evaluate(cfg, env, batch, state, output, args.repeat,
-                                scores_only=True, source=meta.get("source"))
+                                scores_only=True, source=meta.get("source"), progress=progress)
 
         if workers == 1:
             rows = evaluate_batch(tasks)
@@ -270,7 +367,7 @@ def run_stage(cfg, args):
     return summary
 
 
-def evaluate_rollout(cfg, fixed, tasks, state, directory, workers, *, source=None):
+def evaluate_rollout(cfg, fixed, tasks, state, directory, workers, *, source=None, progress=None):
     """Share a frozen candidate, never a live Target, across independent train cases."""
     digest = state_digest(state)
     image = source["image"] if source else fixed["image"]
@@ -297,7 +394,17 @@ def evaluate_rollout(cfg, fixed, tasks, state, directory, workers, *, source=Non
                     except Empty:
                         return
                     case = directory / "cases" / "1" / task["id"]
-                    rows[index] = evaluate_case(cfg, env, task, state, digest, case, 1, source=source)
+                    res_file = case / "result.json"
+                    was_done = False
+                    if res_file.exists():
+                        try:
+                            was_done = read(res_file).get("status") == "graded"
+                        except Exception:
+                            was_done = False
+                    row = monitor(evaluate_case, cfg, env, task, state, digest, case, 1, source=source)
+                    if progress is not None:
+                        progress.update(row, 1, cached=was_done)
+                    rows[index] = row
         except Exception:
             failed.set()
             raise
@@ -398,6 +505,14 @@ def run_training(cfg, args):
             return saved
         # Each attempt gets separate evidence if the process is retried after an interruption.
         attempt = Path(tempfile.mkdtemp(prefix="training-", dir=out))
+        rollout_seq = [0]
+        print(
+            f"[START] [TRAIN {cfg.target}/{cfg.logical_model}/{args.method}"
+            + (f":{mode}" if args.method == "rrsi" else "")
+            + f"] train_tasks={len(tasks)} | workers={settings['workers']} | request_timeout={settings['request_timeout']}s",
+            file=sys.stderr,
+            flush=True,
+        )
 
         def rollout(candidate, ids, requested_output, *, source=None):
             if not ids or not set(ids) <= by_id.keys() or len(set(ids)) != len(ids):
@@ -408,12 +523,19 @@ def run_training(cfg, args):
             if (source is not None) != (mode == "source"):
                 raise ValueError("Missing or unexpected Penguin source build")
             trial.mkdir(parents=True)
+            rollout_seq[0] += 1
+            cand_digest = state_digest(candidate)
+            progress = ProgressTracker(
+                f"[TRAIN-R{rollout_seq[0]} {cfg.target}/{cfg.logical_model}/{args.method} @{cand_digest[:8]}]",
+                len(ids),
+                workers=min(settings["workers"], len(ids)),
+            )
             return evaluate_rollout(cfg, fixed, [by_id[i] for i in ids], Path(candidate), trial,
-                                    settings["workers"], source=source)
+                                    settings["workers"], source=source, progress=progress)
 
         chosen = train(method=args.method, toolkit_checkout=Path(checkout).resolve(), target=cfg.target,
                        model={**optimizer_model.public, "api_key": optimizer_model.key},
-                       target_model=cfg.model.public,
+                       target_model=cfg.model.public, allow_mixed_models=cfg.allow_mixed_models,
                        baseline=rows, initial_state=state, output=attempt / "optimizer",
                        rollout=rollout, settings=settings, **source_options)
         digest = snapshot(Path(chosen), out / "state")

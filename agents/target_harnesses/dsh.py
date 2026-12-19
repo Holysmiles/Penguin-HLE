@@ -22,6 +22,10 @@ def prepare(req: TargetRequest) -> Invocation:
     # llm-pi-ai is the provider plugin shipped in DSH's own headless profile. DSH
     # still owns its agent loop, tools, persistent session and image projection.
     model = {"id": req.model["model"], "input": ["text", "image"]}
+    if protocol == "google-generative-ai" and model["id"] in {
+        "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash",
+    }:
+        model["maxTokens"] = 65536
     selection = {"model": model["id"], "provider": "hle"}
     if effort is not None:
         selection["reasoningEffort"] = effort

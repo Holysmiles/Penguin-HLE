@@ -59,8 +59,8 @@ ln -s "projects/$PB_PROJECT" "$PENGUIN_HOME/$PB_PROJECT"
 project="$PENGUIN_HOME/projects/$PB_PROJECT"
 cp /opt/hle-model.toml "$project/.project_config.toml"
 skills="$project/agents/$PB_AGENT/agent_state/skills"
-mkdir -p "$skills"
-ln -s /toolkit "$skills/$HLE_OPTIMIZER_SKILL"
+mkdir -p "$skills/$HLE_OPTIMIZER_SKILL"
+cp -R /toolkit/. "$skills/$HLE_OPTIMIZER_SKILL/"
 penguin --version > "$PB_LOGS/penguin-version.txt"
 node --version > "$PB_LOGS/node-version.txt"
 exec bash /opt/hle-run.sh
@@ -183,6 +183,8 @@ def run_penguin(*, workspace: Path, toolkit: Path, socket_directory: Path, model
         relay_dir.mkdir()
         public_model = {k: v for k, v in model.items() if k not in ("api_key", "api_key_env")}
         relay = services.enter_context(ModelRelay(relay_dir, Profile(public_model, key), relay_timeout))
+        from hle_diamond.incident import watch_optimizer
+        watch_optimizer(services, relay, diagnostics, workspace)
         config = write_project_config(private / "model", relay.profile.public, relay.profile.key)
         instruction = private / "instruction.md"
         instruction.write_text(

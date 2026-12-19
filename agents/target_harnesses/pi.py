@@ -61,6 +61,10 @@ def prepare(req: TargetRequest) -> Invocation:
     effort = thinking_for_pi_ai(req.model)
 
     model = {"id": req.model["model"], "input": ["text", "image"]}
+    if protocol == "google-generative-ai" and model["id"] in {
+        "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash",
+    }:
+        model["maxTokens"] = 65536
     if effort is not None:
         model["reasoning"] = True
         if effort in {"xhigh", "max"}:

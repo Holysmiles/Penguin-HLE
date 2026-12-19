@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -58,6 +59,14 @@ def main(argv=None):
             print(json.dumps(summary))
             return 0 if result["gain_percentage_points"] is not None else 2
         cfg = Experiment.load(args.config.resolve(), args.target, args.model, args.judge)
+        if os.environ.get("HLE_SAFETY_STOP") == "1" or os.environ.get("EXP7_HALT") == "1":
+            from .safety_stop import enable, stopped
+            if stopped():
+                return 3
+            enable()
+        if cfg.target == "codex" and cfg.model.public.get("protocol") == "openai-responses":
+            from .filter_stop import install
+            install()
         if args.stage == "train":
             result = run_training(cfg, args)
             summary = {"output": str(args.output), "state_sha256": result["state_sha256"]}
